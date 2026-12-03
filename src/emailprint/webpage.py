@@ -307,9 +307,17 @@ def build_document(
 		rows = "".join(f"<div><b>{htmllib.escape(k)}:</b> {htmllib.escape(v)}</div>" for k, v in header)
 		top = f'<div class="email-print-header">{rows}</div>'
 	return (
-		f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{_page_css(media)}</style></head>'
+		f'<!DOCTYPE html><html><head><meta charset="utf-8">{_POLICY}<style>{_page_css(media)}</style></head>'
 		f"<body>{top}{body}</body></html>"
 	)
+
+
+# A second wall behind the rebuild: the page itself forbids scripts, frames, and
+# loading anything except the pictures already inside it.
+_POLICY = (
+	'<meta http-equiv="Content-Security-Policy" '
+	"content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'\">"
+)
 
 
 def to_pdf(document: str, out_pdf: Path, browser: str | None = None) -> Path:

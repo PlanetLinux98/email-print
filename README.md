@@ -28,8 +28,8 @@ What it prints:
 - photos: JPEG, PNG, GIF, BMP, TIFF, WebP and iPhone HEIC
 - plain text, drawn directly
 - Word, Excel, PowerPoint and OpenDocument files, if LibreOffice is installed
-- web pages, if a Chromium-family browser with a headless mode is available
-  (Chrome, Chromium, Edge; not Brave Origin)
+- formatted (HTML) emails and web page attachments, once the web engine is
+  installed (`email-print web-engine --install`); without it they print as text
 
 ## Subject-line options
 
@@ -71,6 +71,14 @@ Every default has its own option word, so options still work if you change them.
   A short header (from, date, subject) starts the message. Forwarded emails print
   in full; quoted replies are included unless `#latest` is used.
 - **Photos** print one per sheet, sized to fit.
+- **Formatted emails** print as they look in a mail app. The web engine is
+  Google's headless Chrome (chrome-headless-shell from Chrome for Testing, about
+  130 MB), an optional download kept in `~/.local/share/email-print/web-engine`.
+  It never sees the email as sent: the HTML is rebuilt from a list of allowed
+  tags and styles, every picture is put inside the page (pictures from the web
+  are fetched only from public addresses, with size limits), and the page
+  carries a policy that forbids scripts, frames and loading anything. The engine
+  itself runs with no network. Without the engine, the plain-text version prints.
 
 ## What happens to each email
 
@@ -104,6 +112,8 @@ email-print watch                    # watch the mailbox and print what arrives
 email-print senders                  # who can print; also: senders anyone|ask|approved
 email-print approve friend@example.com
 email-print preview message.eml      # what an email would print, and the reply
+email-print preview message.eml --save out   # also keep the reply's preview.pdf
+email-print web-engine --install     # download the engine for formatted emails
 ```
 
 The app password is kept in `~/.config/email-print/app-password`, readable only

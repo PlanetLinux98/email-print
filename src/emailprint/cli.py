@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import config, credentials, discovery, gmail, ipp, jobs, processor, render, service, watcher, webengine
+from . import config, content, credentials, discovery, gmail, ipp, jobs, processor, render, service, watcher, webengine
 from .options import PrintOptions, help_text, parse_subject
 from .printer import Printer
 from .state import State
@@ -331,7 +331,17 @@ def cmd_preview(args: argparse.Namespace) -> int:
 	for reply in sent:
 		say("")
 		say(f"Reply to {reply['To']}, subject: {reply['Subject']}")
-		say(reply.get_content().rstrip())
+		body = reply.get_body(preferencelist=("plain",))
+		say(body.get_content().rstrip() if body else "")
+		for n, part in enumerate(reply.iter_attachments(), 1):
+			name = content.safe_filename(part.get_filename(), part.get_content_type(), n)
+			if args.save:
+				folder = Path(args.save)
+				folder.mkdir(parents=True, exist_ok=True)
+				(folder / name).write_bytes(part.get_content())
+				say(f"Saved the attachment {folder / name}")
+			else:
+				say(f"Attached: {name} (add --save FOLDER to keep it)")
 	return 0
 
 
@@ -402,6 +412,7 @@ def main(argv: list[str] | None = None) -> int:
 	p.set_defaults(func=cmd_web_engine)
 	p = sub.add_parser("preview", help="show what a saved email (.eml) would print and the reply it would get")
 	p.add_argument("file")
+	p.add_argument("--save", metavar="FOLDER", help="save the reply's attachments (such as preview.pdf) here")
 	p.set_defaults(func=cmd_preview)
 
 	for name, func, helptext in (
