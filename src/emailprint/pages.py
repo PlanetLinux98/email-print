@@ -15,6 +15,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from html import escape
 
+WHO_OPTIONS = (
+	("anyone", "Anyone"),
+	("ask", "Approved senders. Asks approval for others."),
+	("approved", "Approved senders only"),
+)
+
 NAV = (
 	("/", "Settings"),
 	("/approvals", "Waiting for approval"),
@@ -35,9 +41,11 @@ def layout(
 	waiting: int = 0,
 	notice: tuple[str, str] | None = None,
 	errors: Sequence[tuple[str, str]] = (),
+	caption: str = "",
 ) -> str:
 	"""A whole page. `current` is the page's path in the navigation (None: no navigation).
-	`notice` is (kind, text), kind "done" or "problem". `errors` are (field id, message)."""
+	`notice` is (kind, text), kind "done" or "problem". `errors` are (field id, message).
+	`caption` goes before the heading, as in "Step 2 of 6"."""
 	nav = ""
 	if current is not None:
 		items = []
@@ -57,14 +65,16 @@ def layout(
 		kind, text = notice
 		role = "alert" if kind == "problem" else "status"
 		top = f'<div class="notice {e(kind)}" role="{role}"><p>{e(text)}</p></div>'
-	full_title = f"{'Error: ' if errors else ''}{title} – email-print"
+	site = "" if "email-print" in title else " – email-print"
+	full_title = f"{'Error: ' if errors else ''}{title}{f' ({caption.lower()})' if caption else ''}{site}"
+	heading = f'<span class="caption">{e(caption)}</span> {e(title)}' if caption else e(title)
 	return (
 		'<!doctype html><html lang="en"><head><meta charset="utf-8">'
 		'<meta name="viewport" content="width=device-width, initial-scale=1">'
 		f'<title>{e(full_title)}</title><link rel="stylesheet" href="/style.css"></head><body>'
 		'<a class="skip" href="#main">Skip to main content</a>'
 		f'<header><p class="site">email-print</p>{nav}</header>'
-		f'<main id="main" tabindex="-1"><h1>{e(title)}</h1>{top}{body}</main></body></html>'
+		f'<main id="main" tabindex="-1"><h1>{heading}</h1>{top}{body}</main></body></html>'
 	)
 
 
@@ -213,7 +223,13 @@ button {
 	font: inherit; font-weight: 600; padding: .55rem 1.1rem; border-radius: .3rem; cursor: pointer;
 	border: 2px solid var(--button); margin: 0 .75rem .75rem 0;
 }
-button.primary { background: var(--button); color: var(--button-text); }
+button.primary, a.button { background: var(--button); color: var(--button-text); }
+a.button {
+	display: inline-block; font-weight: 600; padding: .55rem 1.1rem; border-radius: .3rem;
+	border: 2px solid var(--button); text-decoration: none; margin: 0 .75rem .75rem 0;
+}
+.caption { display: block; font-size: 1.1rem; font-weight: 400; color: var(--muted); margin-bottom: .25rem; }
+ol.steps li { margin: .3rem 0; }
 button.secondary { background: transparent; color: var(--link); }
 .notice, .error-summary { border: 3px solid var(--done); padding: .25rem 1rem; margin: 0 0 1.5rem; }
 .notice.problem, .error-summary { border-color: var(--error); }

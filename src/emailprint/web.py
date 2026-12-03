@@ -12,7 +12,12 @@ The page answers only to its own address, so a web site can't reach it by
 pointing a name of its own at this computer.
 
 The background service runs it alongside the watcher. An email approved on the
-page is printed by a worker thread, taking turns with the watcher.
+page is printed by a worker thread, taking turns with the watcher. Without the
+watcher, `email-print settings` and `email-print setup` show it from a terminal
+window; setting up the background service from the page hands the page over to
+the service.
+
+First-time setup, at /setup, is in setuppages.py.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from __future__ import annotations
 import hmac
 import imaplib
 import os
+import platform
 import queue
 import smtplib
 import threading
@@ -50,6 +56,7 @@ from . import (
 from .options import MONO, SINGLE
 from .pages import (
 	STYLE,
+	WHO_OPTIONS,
 	button,
 	e,
 	form,
@@ -61,6 +68,7 @@ from .pages import (
 	textarea,
 )
 from .printer import Printer
+from .setuppages import SetupPages
 from .state import State
 from .watcher import AlreadyRunning, NotSetUp, StopWhenIdle, make_processor, one_watcher
 
@@ -71,8 +79,15 @@ HOST = "127.0.0.1"
 Say = Callable[[str], None]
 
 
-def address(port: int, key: str = "") -> str:
-	return f"http://{HOST}:{port}/" + (f"?key={key}" if key else "")
+def address(port: int, key: str = "", path: str = "/") -> str:
+	return f"http://{HOST}:{port}{path}" + (f"?key={key}" if key else "")
+
+
+def has_browser() -> bool:
+	"""Whether a browser can show the page here: not on a computer without a screen, or over SSH."""
+	if platform.system() in ("Windows", "Darwin"):
+		return True
+	return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
 @dataclass
@@ -162,13 +177,6 @@ class Approvals:
 # The pages ----------------------------------------------------------------
 
 
-WHO_OPTIONS = (
-	("anyone", "Anyone"),
-	("ask", "Approved senders. Asks approval for others."),
-	("approved", "Approved senders only"),
-)
-
-
 def _number(value: str) -> int | None:
 	value = value.strip()
 	return int(value) if value.isdigit() else None
@@ -179,7 +187,7 @@ def _when(timestamp: float) -> str:
 	return f"{t.day} {t:%B}, {t:%H:%M}"
 
 
-class App:
+class App(SetupPages):
 	"""Answers each request: checks it may, then shows a page or makes a change."""
 
 	def __init__(self, key: str, shared: Shared, port: int = 0):
@@ -190,6 +198,8 @@ class App:
 		self.notice: tuple[str, str] | None = None  # shown once, on the next page
 		self.approvals = Approvals(shared) if shared.processor else None
 		self.found: list[discovery.FoundPrinter] = []
+		# Set when the page runs from a terminal window: stops it there, so the background service can show it.
+		self.hand_over: Callable[[], None] | None = None
 
 	# Checks
 
@@ -238,11 +248,11 @@ class App:
 	def _not_found(self) -> str:
 		return layout("Page not found", '<p><a href="/">Go to the settings</a></p>', current="")
 
-	def _page(self, title: str, body: str, current: str, errors=()) -> Response:
+	def _page(self, title: str, body: str, current: str | None, errors=(), caption: str = "") -> Response:
 		notice, self.notice = self.notice, None
 		return Response(
 			400 if errors else 200,
-			layout(title, body, current, self._waiting(), None if errors else notice, errors),
+			layout(title, body, current, self._waiting(), None if errors else notice, errors, caption),
 		)
 
 	def _done(self, path: str, text: str, kind: str = "done") -> Response:
@@ -256,10 +266,17 @@ class App:
 
 	def settings(self, params, values: Mapping[str, str] | None = None, errors=()) -> Response:
 		cfg = config.load()
+		if not (cfg.mail.address or cfg.printer.name or cfg.printer.uri):
+			return redirect("/setup")  # nothing is set up yet
 		m, d = cfg.mail, cfg.print_options()
 		v = dict(values or {})
 		err = dict(errors)
 		parts = []
+		if not (m.address and credentials.password_path().exists()) or not (cfg.printer.name or cfg.printer.uri):
+			parts.append(
+				'<div class="panel"><p>email-print isn’t completely set up yet, so emails aren’t printed. '
+				'<a href="/setup">Finish setting it up</a></p></div>'
+			)
 		waiting = self._waiting()
 		if waiting:
 			noun = "email is" if waiting == 1 else "emails are"
@@ -271,13 +288,7 @@ class App:
 				"To start it: <code>email-print service install</code></p></div>"
 			)
 		who = (
-			radios(
-				"who",
-				"Who can print by emailing the printer?",
-				WHO_OPTIONS,
-				v.get("who", m.who_can_print),
-				error=err.get("who", ""),
-			)
+			self._who_field(v.get("who", m.who_can_print), err.get("who", ""))
 			+ textarea(
 				"approved",
 				"Approved senders",
@@ -303,26 +314,8 @@ class App:
 			)
 			+ button("Save who can print")
 		)
-		printing = (
-			radios("colour", "Colour", (("colour", "Colour"), ("greyscale", "Greyscale")), _colour(d))
-			+ radios("sides", "Sides", (("double", "Both sides of the paper"), ("single", "One side")), _sides(d))
-			+ radios(
-				"quality",
-				"Quality",
-				(("draft", "Draft: faster, uses less ink"), ("normal", "Normal"), ("high", "Best")),
-				d.quality,
-			)
-			+ button("Save print settings")
-		)
-		keep = text_field(
-			"keep_days",
-			"Days to keep emails the printer has finished with",
-			v.get("keep_days", m.keep_days),
-			hint="After this, they and the printer’s replies go to Gmail’s Trash, which Gmail empties after "
-			"30 days. Starred emails are kept. 0 keeps them all.",
-			error=err.get("keep_days", ""),
-			attrs='inputmode="numeric"',
-		) + button("Save")
+		printing = self._printing_fields(d) + button("Save print settings")
+		keep = self._keep_field(v.get("keep_days", m.keep_days), err.get("keep_days", "")) + button("Save")
 		parts += [
 			'<section aria-labelledby="who-title"><h2 id="who-title">Who can print</h2>',
 			form("/who", self.token, who),
@@ -337,8 +330,194 @@ class App:
 			'<section aria-labelledby="keep-title"><h2 id="keep-title">Old emails</h2>',
 			form("/keep", self.token, keep),
 			"</section>",
+			'<section aria-labelledby="setup-title"><h2 id="setup-title">Setup</h2>',
+			'<p><a href="/setup">Go through the setup again</a>, one step at a time, to check or change each part.</p>',
+			"</section>",
 		]
 		return self._page("Settings", "".join(parts), "/", list(errors))
+
+	# Fields and checks shared with the setup pages
+
+	def _who_field(self, current: str, error: str = "") -> str:
+		return radios("who", "Who can print by emailing the printer?", WHO_OPTIONS, current, error=error)
+
+	def _keep_field(self, value: object, error: str = "") -> str:
+		return text_field(
+			"keep_days",
+			"Days to keep emails the printer has finished with",
+			value,
+			hint="After this, they and the printer’s replies go to Gmail’s Trash, which Gmail empties after "
+			"30 days. Starred emails are kept. 0 keeps them all.",
+			error=error,
+			attrs='inputmode="numeric"',
+		)
+
+	def _printing_fields(self, d) -> str:
+		return (
+			radios("colour", "Colour", (("colour", "Colour"), ("greyscale", "Greyscale")), _colour(d))
+			+ radios("sides", "Sides", (("double", "Both sides of the paper"), ("single", "One side")), _sides(d))
+			+ radios(
+				"quality",
+				"Quality",
+				(("draft", "Draft: faster, uses less ink"), ("normal", "Normal"), ("high", "Best")),
+				d.quality,
+			)
+		)
+
+	def _save_printing(self, f: Mapping[str, str]) -> bool:
+		colour, sides, quality = f.get("colour"), f.get("sides"), f.get("quality")
+		if colour not in guided.COLOURS or sides not in guided.SIDES or quality not in guided.QUALITIES:
+			return False
+		cfg = config.load()
+		cfg.defaults = config.Defaults(colour=colour, sides=sides, quality=quality)
+		config.save(cfg)
+		return True
+
+	def _owner_field(self, value: str, error: str = "") -> str:
+		return text_field(
+			"owner",
+			"Your own email address",
+			value,
+			hint="It gets approval requests, and a copy when someone not on your list prints. Leave it empty for none.",
+			error=error,
+			kind="email",
+			attrs='autocomplete="email" spellcheck="false" autocapitalize="none"',
+		)
+
+	@staticmethod
+	def _owner_problem(owner: str, cfg: config.Config) -> str:
+		if owner and ("@" not in owner or " " in owner):
+			return "Type your email address, or leave it empty"
+		if owner and owner == cfg.mail.address.lower():
+			return "Use a different address from the printer’s"
+		return ""
+
+	def _account_fields(self, cfg: config.Config, v: Mapping[str, str], err: Mapping[str, str]) -> str:
+		saved = credentials.load_password() is not None
+		return text_field(
+			"address",
+			"The printer’s Gmail address",
+			v.get("address", cfg.mail.address),
+			error=err.get("address", ""),
+			kind="email",
+			attrs='autocomplete="off" spellcheck="false" autocapitalize="none"',
+		) + text_field(
+			"password",
+			"App password",
+			"",
+			hint=("Leave it empty to keep the saved one. " if saved else "")
+			+ "It’s 16 letters, made on the Google Account’s "
+			f'<a href="{guided.APP_PASSWORDS}">App passwords page</a>.',
+			error=err.get("password", ""),
+			kind="password",
+			attrs='autocomplete="new-password" spellcheck="false"',
+		)
+
+	def _save_account(self, f: Mapping[str, str]) -> list[tuple[str, str]]:
+		"""Check the account with Gmail and save it. Returns what's wrong, if anything."""
+		cfg = config.load()
+		address = f.get("address", "").strip().lower()
+		password = credentials.clean(f.get("password", ""))
+		saved = credentials.load_password() if address == cfg.mail.address.lower() else None
+		if "@" not in address:
+			return [("address", "Type the printer’s Gmail address")]
+		if not (password or saved):
+			return [("password", "Type the app password for this account")]
+		try:
+			gmail.check_sign_in(address, password or saved or "")
+		except gmail.SignInError as err:
+			return [("password", str(err))]
+		except OSError as err:
+			return [("address", f"Couldn’t reach Gmail: {err}")]
+		cfg.mail.address = address
+		config.save(cfg)
+		if password:
+			credentials.save_password(password)
+		return []
+
+	def _identify(self) -> tuple[str, str]:
+		try:
+			service.connect(config.load()).identify()
+		except (service.PrinterNotFound, ipp.IPPError) as err:
+			return "problem", f"It couldn’t: {err}"
+		return "done", "Asked the printer to flash its lights and beep."
+
+	def _printer_choice(self, action: str, values: Mapping[str, str] | None, errors) -> str:
+		"""The printers found on the network to choose from, and a field for typing an address."""
+		self.found = discovery.browse()
+		current = config.load().printer
+		parts = []
+		if self.found:
+			options = [
+				(str(n), p.name + (" (chosen now)" if p.uuid == current.uuid or p.name == current.name else ""))
+				for n, p in enumerate(self.found)
+			]
+			parts.append(
+				form(
+					action,
+					self.token,
+					radios("printer", "Printers found", options, "", error=dict(errors).get("printer", ""))
+					+ button("Use this printer"),
+				)
+			)
+		else:
+			parts.append(paragraphs("No printers found. Check the printer is switched on and on the same network."))
+		parts.append("<h2>Or type its address</h2>")
+		parts.append(
+			form(
+				action,
+				self.token,
+				text_field(
+					"uri",
+					"The printer’s address",
+					(values or {}).get("uri", ""),
+					hint="It starts with ipp:// or ipps://",
+					error=dict(errors).get("uri", ""),
+				)
+				+ button("Use this address", secondary=True),
+			)
+		)
+		return "".join(parts)
+
+	def _use_printer(self, f: Mapping[str, str]) -> list[tuple[str, str]]:
+		"""Save the printer chosen. Returns what's wrong, if anything."""
+		cfg = config.load()
+		uri = f.get("uri", "").strip()
+		if uri:
+			if not uri.startswith(("ipp://", "ipps://")):
+				return [("uri", "The address starts with ipp:// or ipps://")]
+			try:
+				name = Printer(uri).caps.name
+			except ipp.IPPError as err:
+				return [("uri", f"No printer answered at that address: {err}")]
+			cfg.printer = config.PrinterSettings(name=name, uuid="", uri=uri)
+		else:
+			choice = f.get("printer", "")
+			if not choice.isdigit() or int(choice) >= len(self.found):
+				return [("printer", "Choose a printer")]
+			p = self.found[int(choice)]
+			cfg.printer = config.PrinterSettings(name=p.name, uuid=p.uuid, uri=p.uri)
+		config.save(cfg)
+		return []
+
+	def _send_instructions(self) -> tuple[str, str]:
+		cfg = config.load()
+		password = credentials.load_password()
+		if not cfg.mail.owner or not password:
+			return "problem", "Add your own address first."
+		try:
+			printer = service.connect(cfg)
+		except (service.PrinterNotFound, ipp.IPPError):
+			printer = None
+		name = cfg.printer.name or "the printer"
+		message = processor.new_message(
+			cfg, cfg.mail.owner, f"How to print on {name}", guided.instructions(cfg, printer)
+		)
+		try:
+			gmail.Outbox(cfg.mail.address, password).send(message)
+		except (OSError, smtplib.SMTPException) as err:
+			return "problem", f"Couldn’t send it: {err}"
+		return "done", f"Sent the instructions to {cfg.mail.owner}."
 
 	def save_who(self, f: dict[str, str]) -> Response:
 		cfg = config.load()
@@ -366,16 +545,8 @@ class App:
 		return self._done("/", "Saved who can print.")
 
 	def save_defaults(self, f: dict[str, str]) -> Response:
-		cfg = config.load()
-		colour, sides, quality = f.get("colour"), f.get("sides"), f.get("quality")
-		if (
-			colour not in ("colour", "greyscale")
-			or sides not in ("double", "single")
-			or quality not in guided.QUALITIES
-		):
+		if not self._save_printing(f):
 			return self._done("/", "Choose colour, sides and quality.", "problem")
-		cfg.defaults = config.Defaults(colour=colour, sides=sides, quality=quality)
-		config.save(cfg)
 		return self._done("/", "Saved how emails print.")
 
 	def save_keep(self, f: dict[str, str]) -> Response:
@@ -459,7 +630,7 @@ class App:
 			parts.append(f"<h2>{e(cfg.printer.name or cfg.printer.uri)}</h2>")
 			try:
 				printer = service.connect(cfg)
-				parts.append(_status(printer))
+				parts.append(printer_status(printer))
 				parts.append(paragraphs(printer.caps.sends()))
 				parts.append(form("/printer/identify", self.token, button("Flash its lights and beep", secondary=True)))
 			except (service.PrinterNotFound, ipp.IPPError) as err:
@@ -470,68 +641,17 @@ class App:
 		return self._page("Printer", "".join(parts), "/printer")
 
 	def find_printers(self, params, values: Mapping[str, str] | None = None, errors=()) -> Response:
-		self.found = discovery.browse()
-		current = config.load().printer
-		parts = []
-		if self.found:
-			options = [
-				(str(n), p.name + (" (chosen now)" if p.uuid == current.uuid or p.name == current.name else ""))
-				for n, p in enumerate(self.found)
-			]
-			parts.append(
-				form(
-					"/printer/use",
-					self.token,
-					radios("printer", "Printers found", options, "", error=dict(errors).get("printer", ""))
-					+ button("Use this printer"),
-				)
-			)
-		else:
-			parts.append(paragraphs("No printers found. Check the printer is switched on and on the same network."))
-		parts.append("<h2>Or type its address</h2>")
-		parts.append(
-			form(
-				"/printer/use",
-				self.token,
-				text_field(
-					"uri",
-					"The printer’s address",
-					(values or {}).get("uri", ""),
-					hint="It starts with ipp:// or ipps://",
-					error=dict(errors).get("uri", ""),
-				)
-				+ button("Use this address", secondary=True),
-			)
-		)
-		parts.append('<p><a href="/printer/find">Look again</a></p>')
-		return self._page("Choose a printer", "".join(parts), "/printer", list(errors))
+		body = self._printer_choice("/printer/use", values, errors) + '<p><a href="/printer/find">Look again</a></p>'
+		return self._page("Choose a printer", body, "/printer", list(errors))
 
 	def use_printer(self, f: dict[str, str]) -> Response:
-		cfg = config.load()
-		uri = f.get("uri", "").strip()
-		if uri:
-			if not uri.startswith(("ipp://", "ipps://")):
-				return self.find_printers({}, f, [("uri", "The address starts with ipp:// or ipps://")])
-			try:
-				name = Printer(uri).caps.name
-			except ipp.IPPError as err:
-				return self.find_printers({}, f, [("uri", f"No printer answered at that address: {err}")])
-			cfg.printer = config.PrinterSettings(name=name, uuid="", uri=uri)
-		else:
-			choice = f.get("printer", "")
-			if not choice.isdigit() or int(choice) >= len(self.found):
-				return self.find_printers({}, f, [("printer", "Choose a printer")])
-			p = self.found[int(choice)]
-			cfg.printer = config.PrinterSettings(name=p.name, uuid=p.uuid, uri=p.uri)
-		config.save(cfg)
-		return self._done("/printer", f"Emails now print on {cfg.printer.name}.")
+		if errors := self._use_printer(f):
+			return self.find_printers({}, f, errors)
+		return self._done("/printer", f"Emails now print on {config.load().printer.name}.")
 
 	def identify(self, f: dict[str, str]) -> Response:
-		try:
-			service.connect(config.load()).identify()
-		except (service.PrinterNotFound, ipp.IPPError) as err:
-			return self._done("/printer", f"It couldn’t: {err}", "problem")
-		return self._done("/printer", "Asked the printer to flash its lights and beep.")
+		kind, text = self._identify()
+		return self._done("/printer", text, kind)
 
 	# Mailbox
 
@@ -539,37 +659,8 @@ class App:
 		cfg = config.load()
 		v, err = dict(values or {}), dict(errors)
 		saved = credentials.load_password() is not None
-		account = (
-			text_field(
-				"address",
-				"The printer’s Gmail address",
-				v.get("address", cfg.mail.address),
-				error=err.get("address", ""),
-				kind="email",
-				attrs='autocomplete="off" spellcheck="false" autocapitalize="none"',
-			)
-			+ text_field(
-				"password",
-				"App password",
-				"",
-				hint=("Leave it empty to keep the saved one. " if saved else "")
-				+ "It’s 16 letters, made on the Google Account’s "
-				f'<a href="{guided.APP_PASSWORDS}">App passwords page</a>.',
-				error=err.get("password", ""),
-				kind="password",
-				attrs='autocomplete="new-password" spellcheck="false"',
-			)
-			+ button("Check with Gmail and save")
-		)
-		owner = text_field(
-			"owner",
-			"Your own email address",
-			v.get("owner", cfg.mail.owner),
-			hint="It gets approval requests, and a copy when someone not on your list prints. Leave it empty for none.",
-			error=err.get("owner", ""),
-			kind="email",
-			attrs='autocomplete="email" spellcheck="false" autocapitalize="none"',
-		) + button("Save your address")
+		account = self._account_fields(cfg, v, err) + button("Check with Gmail and save")
+		owner = self._owner_field(v.get("owner", cfg.mail.owner), err.get("owner", "")) + button("Save your address")
 		parts = [
 			"<section><h2>The printer’s Gmail account</h2>",
 			paragraphs("Email sent to this address prints."),
@@ -587,33 +678,15 @@ class App:
 		return self._page("Mailbox", "".join(parts), "/mailbox", list(errors))
 
 	def save_account(self, f: dict[str, str]) -> Response:
-		cfg = config.load()
-		address = f.get("address", "").strip().lower()
-		password = credentials.clean(f.get("password", ""))
-		saved = credentials.load_password() if address == cfg.mail.address.lower() else None
-		if "@" not in address:
-			return self.mailbox_page({}, f, [("address", "Type the printer’s Gmail address")])
-		if not (password or saved):
-			return self.mailbox_page({}, f, [("password", "Type the app password for this account")])
-		try:
-			gmail.check_sign_in(address, password or saved or "")
-		except gmail.SignInError as err:
-			return self.mailbox_page({}, f, [("password", str(err))])
-		except OSError as err:
-			return self.mailbox_page({}, f, [("address", f"Couldn’t reach Gmail: {err}")])
-		cfg.mail.address = address
-		config.save(cfg)
-		if password:
-			credentials.save_password(password)
+		if errors := self._save_account(f):
+			return self.mailbox_page({}, f, errors)
 		return self._done("/mailbox", "Gmail accepted it." + self._restart_watcher())
 
 	def save_owner(self, f: dict[str, str]) -> Response:
 		cfg = config.load()
 		owner = f.get("owner", "").strip().lower()
-		if owner and ("@" not in owner or " " in owner):
-			return self.mailbox_page({}, f, [("owner", "Type your email address, or leave it empty")])
-		if owner and owner == cfg.mail.address.lower():
-			return self.mailbox_page({}, f, [("owner", "Use a different address from the printer’s")])
+		if problem := self._owner_problem(owner, cfg):
+			return self.mailbox_page({}, f, [("owner", problem)])
 		if not owner and cfg.mail.who_can_print == "ask":
 			error = "Asking first needs your address. Change who can print on the Settings page first."
 			return self.mailbox_page({}, f, [("owner", error)])
@@ -622,23 +695,8 @@ class App:
 		return self._done("/mailbox", "Saved your address." if owner else "Removed your address.")
 
 	def send_instructions(self, f: dict[str, str]) -> Response:
-		cfg = config.load()
-		password = credentials.load_password()
-		if not cfg.mail.owner or not password:
-			return self._done("/mailbox", "Add your own address first.", "problem")
-		try:
-			printer = service.connect(cfg)
-		except (service.PrinterNotFound, ipp.IPPError):
-			printer = None
-		name = cfg.printer.name or "the printer"
-		message = processor.new_message(
-			cfg, cfg.mail.owner, f"How to print on {name}", guided.instructions(cfg, printer)
-		)
-		try:
-			gmail.Outbox(cfg.mail.address, password).send(message)
-		except (OSError, smtplib.SMTPException) as err:
-			return self._done("/mailbox", f"Couldn’t send it: {err}", "problem")
-		return self._done("/mailbox", f"Sent the instructions to {cfg.mail.owner}.")
+		kind, text = self._send_instructions()
+		return self._done("/mailbox", text, kind)
 
 	def _restart_watcher(self) -> str:
 		"""The watcher signs in once, when it starts, so it restarts to use a new account."""
@@ -689,6 +747,7 @@ class App:
 		"/printer/find": find_printers,
 		"/mailbox": mailbox_page,
 		"/background": background_page,
+		**SetupPages.SETUP_GETS,
 	}
 	POSTS: ClassVar[dict[str, Callable]] = {
 		"/who": save_who,
@@ -700,6 +759,7 @@ class App:
 		"/mailbox/account": save_account,
 		"/mailbox/owner": save_owner,
 		"/mailbox/instructions": send_instructions,
+		**SetupPages.SETUP_POSTS,
 	}
 
 
@@ -711,7 +771,8 @@ def _sides(d) -> str:
 	return "single" if d.sides == SINGLE else "double"
 
 
-def _status(printer: Printer) -> str:
+def printer_status(printer: Printer) -> str:
+	"""The printer's state, paper and ink, as HTML."""
 	status = printer.status()
 	problems = status.problems
 	rows = [
@@ -814,16 +875,25 @@ def start(shared: Shared, port: int) -> Server | None:
 	return server
 
 
-def open_in_browser(port: int, say: Say) -> None:
-	link = address(port, credentials.settings_key())
+def open_page(port: int, say: Say, path: str = "/") -> int:
+	"""Open the page in the browser: from the watcher if it's running, otherwise from this window."""
+	if watcher.is_running():  # the page runs alongside it
+		open_in_browser(port, say, path)
+		return 0
+	return serve_here(port, say, path)
+
+
+def open_in_browser(port: int, say: Say, path: str = "/") -> None:
+	link = address(port, credentials.settings_key(), path)
 	say("Opening the settings page in your browser.")
 	webbrowser.open(link)
 	say(f"If it doesn't open, go to this address, which includes the page's key: {link}")
 	say(f"After that, {address(port)} works in that browser, and can be bookmarked.")
 
 
-def serve_here(port: int, say: Say) -> int:
-	"""Show the page from this window until Ctrl+C, while the watcher isn't running."""
+def serve_here(port: int, say: Say, path: str = "/") -> int:
+	"""Show the page from this window until Ctrl+C, while the watcher isn't running, or
+	until the background service is set up on the page and takes it over."""
 	try:
 		with one_watcher(config.state_dir(), wait=False):  # so nothing else changes the records meanwhile
 			try:
@@ -835,15 +905,30 @@ def serve_here(port: int, say: Say) -> int:
 			except OSError as err:
 				say(f"Couldn't start the settings page on port {port}: {err}")
 				return 1
-			say("The mailbox watcher isn't running, so this window shows the settings page until you press Ctrl+C.")
-			open_in_browser(server.app.port, say)
+			handed_over = threading.Event()
+
+			def hand_over() -> None:
+				handed_over.set()
+				threading.Timer(1.0, server.shutdown).start()  # once this answer has gone
+
+			server.app.hand_over = hand_over
+			if path.startswith("/setup"):
+				say(
+					"This window shows the setup page until you press Ctrl+C, or until it's set to run in the "
+					"background, which shows it from then on."
+				)
+			else:
+				say("The mailbox watcher isn't running, so this window shows the page until you press Ctrl+C.")
+			open_in_browser(server.app.port, say, path)
 			try:
 				server.serve_forever()
 			except KeyboardInterrupt:
 				say("Closed the settings page.")
 			finally:
 				server.server_close()
+			if handed_over.is_set():
+				say("The background service shows the settings page now, so this window is done.")
 			return 0
 	except AlreadyRunning:  # the watcher started meanwhile, with the page
-		open_in_browser(port, say)
+		open_in_browser(port, say, path)
 		return 0

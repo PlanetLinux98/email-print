@@ -10,7 +10,7 @@ from typing import ClassVar
 
 import pytest
 
-from emailprint import background, cli, config, credentials, discovery, gmail, guided, render, webengine
+from emailprint import background, cli, config, credentials, discovery, gmail, guided, render, web, webengine
 from emailprint.background import NAME, Systemd
 from emailprint.options import MONO, SINGLE
 
@@ -110,6 +110,7 @@ def world(tmp_path, monkeypatch):
 	monkeypatch.setattr(render, "find_office", lambda configured=None: w.office)
 	monkeypatch.setattr(guided, "office_install_command", lambda: LIBREOFFICE)
 	monkeypatch.setattr(guided, "terminal", lambda: True)
+	monkeypatch.setattr(web, "has_browser", lambda: False)  # a computer without a screen, unless a test says
 
 	def run_command(command):
 		w.commands.append(command)
@@ -342,3 +343,102 @@ def test_a_who_can_print_setting_it_doesnt_know_is_asked_again(world, monkeypatc
 	Terminal(monkeypatch, ["none", "", ""])
 	guided.senders_step(cfg, lambda _: None)
 	assert config.load().mail.who_can_print == "anyone"
+
+
+# Browser or terminal, one step at a time, and the settings as text ---------------------------
+
+
+def test_with_a_browser_it_asks_where_to_set_up(world, monkeypatch, capsys):
+	monkeypatch.setattr(web, "has_browser", lambda: True)
+	opened, ran = [], []
+	monkeypatch.setattr(web, "open_page", lambda port, say, path="/": opened.append((port, path)) or 0)
+	monkeypatch.setattr(guided, "run", lambda say: ran.append("terminal") or 0)
+
+	Terminal(monkeypatch, [""])  # Enter: in the browser
+	assert cli.main(["setup"]) == 0
+	assert opened == [(8631, "/setup")] and ran == []
+	assert "Set up in your web browser, or here in the terminal?" in capsys.readouterr().out
+
+	Terminal(monkeypatch, ["2"])
+	assert cli.main(["setup"]) == 0
+	assert ran == ["terminal"]
+
+	Terminal(monkeypatch, [])  # no question either way
+	assert cli.main(["setup", "--terminal"]) == 0
+	assert cli.main(["setup", "--browser"]) == 0
+	assert ran == ["terminal", "terminal"] and opened == [(8631, "/setup")] * 2
+
+
+def test_without_a_browser_setup_is_in_the_terminal(world, monkeypatch):
+	ran = []
+	monkeypatch.setattr(guided, "run", lambda say: ran.append("terminal") or 0)
+	Terminal(monkeypatch, [])
+	assert cli.main(["setup"]) == 0
+	assert ran == ["terminal"]
+
+
+def test_one_step_on_its_own(set_up, world, monkeypatch, capsys):
+	Terminal(monkeypatch, ["1", "1", "2"])  # colour, both sides, normal
+	assert cli.main(["setup", "printing"]) == 0
+	out = capsys.readouterr().out
+	assert "How emails print when they don't say" in out
+	assert "Step " not in out
+	cfg = config.load()
+	assert cfg.defaults == config.Defaults(colour="colour", sides="double", quality="normal")
+	assert (cfg.printer, cfg.mail) == (set_up.printer, set_up.mail)  # nothing else changed
+	assert FakePrinter.identified == [] and world.sent == []
+
+
+def test_the_mailbox_step_on_its_own_restarts_the_service(set_up, world, monkeypatch, capsys):
+	Terminal(monkeypatch, ["", ""])  # the same address, and the saved app password
+	assert cli.main(["setup", "mailbox"]) == 0
+	assert world.signed_in == [("printer@example.com", "abcdefghijklmnop")]
+	assert f"systemctl --user try-restart {NAME}" in world.system
+	assert "The background service restarted, to sign in with it." in capsys.readouterr().out
+
+
+def test_a_step_that_needs_the_mailbox_says_so(world, monkeypatch, capsys):
+	Terminal(monkeypatch, [])
+	assert cli.main(["setup", "instructions"]) == 0
+	assert "email-print setup mailbox, then: email-print setup senders" in capsys.readouterr().out
+	assert world.sent == []
+
+
+def test_stopping_a_step_part_way(set_up, world, monkeypatch, capsys):
+	Terminal(monkeypatch, ["2", KeyboardInterrupt()])
+	assert cli.main(["setup", "printing"]) == 130
+	assert "Stopped. Anything already answered is saved." in capsys.readouterr().out
+	assert config.load().defaults == set_up.defaults
+
+
+def test_the_settings_as_text(set_up, world, monkeypatch, capsys):
+	set_up.mail.approved = ["friend@example.com"]
+	set_up.mail.pages_per_email = 20
+	set_up.mail.pages_per_day = 0
+	config.save(set_up)
+	assert cli.main(["settings"]) == 0  # no browser here, so as text
+	out = capsys.readouterr().out
+	for line in (
+		"Printer: Canon GX2000 series",
+		"How emails print: greyscale, one-sided, high quality",
+		"The printer's Gmail address: printer@example.com",
+		"Your own address: owner@example.com",
+		"Who can print: approved senders only",
+		"Approved senders: friend@example.com",
+		"Page limits: 20 pages per email (not for you)",
+		"Old emails: to Gmail's Trash after 45 days",
+		"Formatted emails: print as they look (web engine version 131.0)",
+		"Word, Excel and PowerPoint files: print",
+		"  email-print setup mailbox       the printer's Gmail address and app password",
+	):
+		assert line + "\n" in out
+
+
+def test_the_settings_as_text_before_setup(world, monkeypatch, capsys):
+	monkeypatch.setattr(web, "has_browser", lambda: True)
+	assert cli.main(["settings", "--text"]) == 0
+	out = capsys.readouterr().out
+	assert "Printer: not chosen\n" in out
+	assert "The printer's Gmail address: not set up\n" in out
+	assert "Formatted emails: print as plain text (the web engine isn't installed)\n" in out
+	assert "Not running in the background.\n" in out

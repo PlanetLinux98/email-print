@@ -5,8 +5,8 @@ that's always on watches a mailbox and prints what arrives, straight to the
 printer over the network.
 
 Status: printing (phase 1), the mailbox (phase 2), running in the background on
-Linux (phase 3), the guided setup (phase 4) and the settings page in the browser
-(phase 5) work. Windows and macOS are next.
+Linux (phase 3), the guided setup (phase 4, in the terminal or the browser) and
+the settings page in the browser (phase 5) work. Windows and macOS are next.
 
 ## How printing works
 
@@ -145,9 +145,12 @@ go to the system journal, which limits its own size.
 email-print setup
 ```
 
-One walk-through, step by step. Run it again any time to change something:
-pressing Enter keeps each answer, and each step is saved as it's finished, so
-stopping part way loses nothing.
+One walk-through, step by step, in the web browser or here in the terminal. On a
+computer with a screen it asks which; `--browser` or `--terminal` chooses
+straight away. Both save the same settings. Run it again any time to change
+something: each step shows what's saved, to keep (in the terminal, by pressing
+Enter) or change, and each step is saved as it's finished, so stopping part way
+loses nothing.
 
 1. **The printer**: finds printers on the network, shows the chosen one's state
    and ink, and offers to make it flash and beep so you know it's the right one.
@@ -165,6 +168,24 @@ stopping part way loses nothing.
 
 At the end it offers to email you the instructions for printing (what to send,
 and the `#` words), to keep or forward to people who'll print.
+
+In the browser, setup is part of the settings page, at `/setup`, and the
+settings page starts there while nothing is set up. Until the background service
+runs, the terminal window shows the page; once step 6 sets the service up, the
+service shows the page from then on and the window is done. The extras step
+downloads the web engine from the page, and shows the command that installs
+LibreOffice, to run in a terminal since it asks for the administrator password.
+
+For a computer without a screen, or to change one thing:
+
+```
+email-print setup mailbox      # just that step: printer, printing, mailbox, senders,
+                               # extras, background or instructions
+email-print settings --text    # the settings, and the step that changes each
+```
+
+On a computer without a screen, `email-print settings` shows them as text by
+itself.
 
 ## The settings page
 
@@ -222,8 +243,10 @@ email-print help-text                # the #help reply for this printer
 email-print print report.pdf -s "#single #copies2"
 email-print test-page                # two-sided test sheet
 
-email-print setup                    # set everything up, step by step
+email-print setup                    # set everything up, step by step, in the browser or here
+email-print setup senders            # just one step of it
 email-print settings                 # open the settings page in your browser
+email-print settings --text          # the settings as text
 email-print watch                    # watch the mailbox and print what arrives
 email-print service install          # run in the background, starting with the computer
 email-print service                  # is it running, and its latest messages

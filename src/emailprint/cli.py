@@ -215,7 +215,20 @@ def cmd_test_page(args: argparse.Namespace) -> int:
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
+	if args.step:
+		return guided.run_step(args.step, say)
+	if args.browser or (not args.terminal and web.has_browser() and guided.terminal() and _setup_in_browser()):
+		return web.open_page(config.load().web.port, say, "/setup")
 	return guided.run(say)
+
+
+def _setup_in_browser() -> bool:
+	say("Set up in your web browser, or here in the terminal?")
+	try:
+		return guided.choose(say, "Type 1 or 2", ["in the web browser", "here in the terminal"], 0) == 0
+	except (KeyboardInterrupt, EOFError):
+		say("")
+		raise SystemExit(130) from None
 
 
 def cmd_tidy(args: argparse.Namespace) -> int:
@@ -299,11 +312,12 @@ def cmd_service(args: argparse.Namespace) -> int:
 
 
 def cmd_settings(args: argparse.Namespace) -> int:
-	port = config.load().web.port
-	if watcher.is_running():  # the page runs alongside it
-		web.open_in_browser(port, say)
+	cfg = config.load()
+	if args.text or not web.has_browser():
+		for line in guided.settings_text(cfg):
+			say(line)
 		return 0
-	return web.serve_here(port, say)
+	return web.open_page(cfg.web.port, say)
 
 
 def cmd_senders(args: argparse.Namespace) -> int:
@@ -317,12 +331,7 @@ def cmd_senders(args: argparse.Namespace) -> int:
 	say(f"Who can print: {guided.WHO[m.who_can_print]}")
 	say(f"Your address (owner): {m.owner or 'not set'}")
 	say("Approved senders: " + (", ".join(m.approved) if m.approved else "none"))
-	limits = []
-	if m.pages_per_email:
-		limits.append(f"{m.pages_per_email} pages per email")
-	if m.pages_per_day:
-		limits.append(f"{m.pages_per_day} pages a day")
-	say("Page limits: " + (", ".join(limits) + " (not for you)" if limits else "none"))
+	say(f"Page limits: {guided.limits_text(m)}")
 	return 0
 
 
@@ -423,9 +432,16 @@ def main(argv: list[str] | None = None) -> int:
 	p.add_argument("--generic", action="store_true", help="the list for any printer, without asking the printer")
 	p.set_defaults(func=cmd_help_text)
 
-	sub.add_parser("setup", help="set everything up, step by step: printer, mailbox, extras").set_defaults(
-		func=cmd_setup
+	p = sub.add_parser(
+		"setup",
+		help="set everything up, step by step, in the browser or here; or go through one step",
+		description="Set everything up, step by step. Give a step's name to go through just that one.",
 	)
+	p.add_argument("step", nargs="?", choices=guided.STEP_NAMES, help="just this step")
+	where = p.add_mutually_exclusive_group()
+	where.add_argument("--browser", action="store_true", help="set up in the web browser")
+	where.add_argument("--terminal", action="store_true", help="set up here in the terminal")
+	p.set_defaults(func=cmd_setup)
 	p = sub.add_parser("watch", help="watch the mailbox and print what arrives")
 	p.add_argument("--once", action="store_true", help="handle what's waiting, then stop")
 	# How the background service runs it: if a watcher is already running, wait to take over.
@@ -440,7 +456,9 @@ def main(argv: list[str] | None = None) -> int:
 		help="install (or update) and start it, stop and remove it, or show how it's doing (the default)",
 	)
 	p.set_defaults(func=cmd_service)
-	sub.add_parser("settings", help="open the settings page in your browser").set_defaults(func=cmd_settings)
+	p = sub.add_parser("settings", help="open the settings page in your browser, or show the settings here")
+	p.add_argument("--text", action="store_true", help="show the settings here, as text")
+	p.set_defaults(func=cmd_settings)
 	p = sub.add_parser("tidy", help="how many old emails would go to Gmail's Trash; --now moves them")
 	p.add_argument("--now", action="store_true", help="move them to Gmail's Trash now")
 	p.add_argument("--days", type=int, help="older than this many days, instead of the setting")

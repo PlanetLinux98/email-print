@@ -47,6 +47,11 @@ the design, the decisions already made, and the commands.
   with the key, so redirect its output away from chat). In the browser pane, the
   key cookie from an earlier visit may still be there. Saving on the page changes
   the real settings.
+- To try setup without touching the real settings, point `EMAIL_PRINT_CONFIG`
+  and `EMAIL_PRINT_STATE` at the scratchpad, with `[web]` `port = 18641` in that
+  config, and set `BROWSER=true` so it doesn't open the default browser. Its key
+  is beside that config. Don't press "Run it in the background" there: there's
+  one service, so that would replace the real one.
 - `email-print tidy` counts the old emails the watcher would move to Gmail's Trash
   (opening All Mail read-only); only `tidy --now` and the watcher's daily tidy
   move anything.
@@ -65,10 +70,9 @@ in this order:
 
 1. Done 2026-12-03: printers that don't take PWG raster get Apple raster (URF)
    or a PDF of the page images, and photos go as pages to printers without JPEG.
-2. Setup either way: a first-time setup in the browser alongside the terminal
-   one, on every OS, both writing the same settings. Settings also changeable
-   from the terminal, for computers without a screen (one setup step at a time,
-   and the settings shown as text).
+2. Done 2026-12-03: setup either way: a first-time setup in the browser
+   alongside the terminal one, both writing the same settings; `setup STEP` for
+   one step, and `settings --text`.
 3. Publishing: on GitHub (the owner is open to it; ask before creating the repo
    or pushing), MIT licence, tests on GitHub Actions across Python versions
    rather than installing other Pythons here, and on PyPI for `pipx install`.
@@ -96,6 +100,16 @@ page, and the rest (approvals, printer and ink, mailbox, the service and its
 messages) are on their own pages in the navigation, so they don't get in the way.
 It runs inside the watcher's process, taking turns with it, so only one process
 writes the records. No scripts, and it should stay usable with a screen reader.
+
+Decided for setup in the browser (2026-12-03): `email-print setup` asks browser
+or terminal when there's a screen (`web.has_browser()`: DISPLAY or
+WAYLAND_DISPLAY on Linux, always on Windows and macOS). The browser setup is
+part of the settings page (`setuppages.py`, mixed into `web.App`), at `/setup`,
+and `/` goes there while nothing is set up. With no watcher running, the
+terminal window shows the page, holding the watcher's lock; step 6 installs (or
+starts) the service and hands the page over to it. The page never runs sudo: it
+shows the LibreOffice command to run in a terminal. Without a screen,
+`email-print settings` shows the settings as text.
 
 Ideas offered but not asked for yet:
 
