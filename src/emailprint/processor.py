@@ -62,6 +62,15 @@ class Outcome:
 
 
 @dataclass
+class Decision:
+	"""What came of the owner's answer to a print request."""
+
+	answer: str  # for the owner
+	note: str  # for the log
+	moves: list[tuple[str, str, str]]  # (Message-ID, from label, to label)
+
+
+@dataclass
 class Plan:
 	printer: Printer
 	opts: PrintOptions
@@ -526,21 +535,33 @@ class Processor:
 			self._reply(msg, owner, "Please reply with one word: yes, always or no.")
 			return Outcome(ARCHIVE, f"Couldn't tell the owner's answer to request {code}")
 
+		result = self.decide(code, decision)
+		self._reply(msg, owner, result.answer)
+		return Outcome(ARCHIVE, result.note, result.moves)
+
+	def decide(self, code: str, decision: str) -> Decision:
+		"""Carry out the owner's answer to print request `code`: yes, always or no.
+		Raises KeyError if the request is closed, and PrinterUnavailable to be tried again later."""
+		req = self.state.pending[code]
 		raw = self.state.held_email(code)
 		sender = Sender(req.get("name", ""), req["sender"], True)
 		mid = req["message_id"]
 		if raw is None:
 			self.state.release(code)
-			self._reply(msg, owner, f"The email for print request {code} is missing, so it can't be printed.")
-			return Outcome(ARCHIVE, f"Request {code}: the held email is missing", [(mid, WAITING, NOT_PRINTED)])
+			return Decision(
+				f"The email for print request {code} is missing, so it can't be printed.",
+				f"Request {code}: the held email is missing",
+				[(mid, WAITING, NOT_PRINTED)],
+			)
 		held = parse(raw)
 
 		if decision == "no":
 			self._reply(held, sender, "Your email wasn't printed: the printer's owner decided not to print it.")
-			self._reply(msg, owner, "OK, it won't be printed.")
 			self.state.release(code)
 			self.state.mark_handled(mid, NOT_PRINTED)
-			return Outcome(ARCHIVE, f"The owner said no to request {code}", [(mid, WAITING, NOT_PRINTED)])
+			return Decision(
+				"OK, it won't be printed.", f"The owner said no to request {code}", [(mid, WAITING, NOT_PRINTED)]
+			)
 
 		if decision == "always" and not self.cfg.mail.is_approved(sender.address):
 			self.cfg.mail.approved.append(sender.address)
@@ -550,11 +571,12 @@ class Processor:
 		answer = [f"{outcome.note}."]
 		if decision == "always":
 			answer.append(f"{sender.address} can now print without asking.")
-		self._reply(msg, owner, "\n".join(answer))
 		self.state.release(code)
 		self.state.mark_handled(mid, outcome.folder)
-		return Outcome(
-			ARCHIVE, f"The owner said {decision} to request {code}: {outcome.note}", [(mid, WAITING, outcome.folder)]
+		return Decision(
+			"\n".join(answer),
+			f"The owner said {decision} to request {code}: {outcome.note}",
+			[(mid, WAITING, outcome.folder)],
 		)
 
 	def expire_requests(self) -> list[tuple[str, str, str]]:
