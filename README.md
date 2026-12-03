@@ -70,7 +70,11 @@ Every default has its own option word, so options still work if you change them.
   the attachments print unless `#body` is added (HP printed the body every time).
   A short header (from, date, subject) starts the message. Forwarded emails print
   in full; quoted replies are included unless `#latest` is used.
-- **Photos** print one per sheet, sized to fit.
+- **Photos** print one per sheet, sized to fit. A photo placed inside the
+  message, as iPhones do, prints once: on its own sheet when only the photo
+  prints, or inside the message when the message prints (`#body`), sized to
+  leave room for the text on the same sheet, as HP's ePrint does. With `#photo`,
+  photos always get sheets of their own and the message prints without them.
 - **Formatted emails** print as they look in a mail app. The web engine is
   Google's headless Chrome (chrome-headless-shell from Chrome for Testing, about
   130 MB), an optional download kept in `~/.local/share/email-print/web-engine`.
