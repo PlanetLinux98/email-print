@@ -4,7 +4,8 @@ Email-to-print for printers that don't have it, like HP's ePrint. A computer
 that's always on watches a mailbox and prints what arrives, straight to the
 printer over the network.
 
-Status: the printing part works (phase 1). The email part is next.
+Status: printing (phase 1) and the mailbox (phase 2) work. Running as a background
+service and a guided installer are next.
 
 ## How printing works
 
@@ -44,7 +45,8 @@ Option words start with `#` and can go anywhere in the subject, in any case.
 - `#body`: also print the message when there are attachments
 - `#latest`: leave out earlier messages quoted in a reply
 - `#test`: reply with what would print, without printing
-- `#help`: reply with the list of options
+- `#help`: reply with the options this printer supports, then any it doesn't
+  and what happens instead
 
 Defaults (changeable in settings): colour, double-sided, normal quality.
 Every default has its own option word, so options still work if you change them.
@@ -70,6 +72,22 @@ Every default has its own option word, so options still work if you change them.
   in full; quoted replies are included unless `#latest` is used.
 - **Photos** print one per sheet, sized to fit.
 
+## What happens to each email
+
+1. Newsletters, mailing lists, auto-replies and bounces: not printed, no reply.
+2. A sender Gmail couldn't confirm (failed SPF/DKIM/DMARC): not printed, no
+   reply, since the address may be forged.
+3. `#help`: a reply listing the options, for this printer.
+4. Who can print, as chosen in setup: anyone, approved senders only, or approved
+   senders plus an email to you about anyone else, answered with yes, always or no.
+5. Page limits: 50 per email and 200 a day by default, except for you.
+6. It prints, and the sender gets a reply saying what printed and anything that
+   didn't. You get a copy when someone not on your approved list prints.
+
+Handled emails leave the inbox and are filed under the Gmail labels Printed,
+Not printed or Waiting for approval; `#help` and `#test` emails are archived.
+Emails already in the inbox when it first starts are left alone.
+
 ## Using it now
 
 ```
@@ -77,9 +95,20 @@ email-print printers                 # list printers on the network
 email-print use "Canon GX2000 series"
 email-print status                   # state, problems, ink
 email-print options "Report #bw #pages1-3"
+email-print help-text                # the #help reply for this printer
 email-print print report.pdf -s "#single #copies2"
 email-print test-page                # two-sided test sheet
+
+email-print setup                    # sign in to the printer's Gmail, choose who can print
+email-print watch                    # watch the mailbox and print what arrives
+email-print senders                  # who can print; also: senders anyone|ask|approved
+email-print approve friend@example.com
+email-print preview message.eml      # what an email would print, and the reply
 ```
+
+The app password is kept in `~/.config/email-print/app-password`, readable only
+by your account. The program's records (which emails it handled, emails waiting
+for approval) are in `~/.local/state/email-print`.
 
 `--save FOLDER` on `print` and `test-page` writes the job to a file instead of
 printing it.
