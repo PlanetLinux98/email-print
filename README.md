@@ -268,6 +268,7 @@ Windows and macOS will use their own service managers; for now, run
 python -m venv .venv
 .venv/bin/pip install -e '.[heic,test]'
 .venv/bin/pytest
+ln -s "$PWD/.venv/bin/email-print" ~/.local/bin/   # so `email-print` works in any terminal
 ```
 
 The printing tests run against CUPS's virtual printer (`ippeveprinter`) on

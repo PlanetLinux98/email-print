@@ -31,6 +31,8 @@ the design, the decisions already made, and the commands.
 - The printer is a Canon MAXIFY GX2020, which calls itself "Canon GX2000 series".
   It takes only 600 dpi PWG raster or URF, and JPEG.
 - The web engine for formatted emails is installed in `~/.local/share/email-print/web-engine`.
+- `~/.local/bin/email-print` is a link to this checkout's `.venv/bin/email-print`,
+  so `email-print` works in the owner's terminals (fish and zsh).
 - The watcher runs as the systemd user service `email-print.service`, with
   lingering on (installed 2026-12-03). `email-print service` shows how it's doing
   and its latest messages. It runs this checkout's `.venv`, so after changing the
