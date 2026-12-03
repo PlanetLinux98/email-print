@@ -56,13 +56,29 @@ the design, the decisions already made, and the commands.
 
 README calls the work so far phases 1 to 5 (printing, the mailbox, running in
 the background on Linux, the guided setup in `guided.py`, the settings page in
-`web.py` and `pages.py`). Next:
+`web.py` and `pages.py`). The aim now is a version others can install, on
+Linux first, then Windows and macOS. Agreed with the owner (2026-12-03), roughly
+in this order:
 
-1. Windows and macOS: their own service managers (Task Scheduler or a Windows
+1. More printers: send Apple's URF raster and PDF as well as PWG raster, so
+   printers that don't list PWG raster aren't turned away.
+2. Setup either way: a first-time setup in the browser alongside the terminal
+   one, on every OS, both writing the same settings. Settings also changeable
+   from the terminal, for computers without a screen (one setup step at a time,
+   and the settings shown as text).
+3. Publishing: on GitHub (the owner is open to it; ask before creating the repo
+   or pushing), MIT licence, tests on GitHub Actions across Python versions
+   rather than installing other Pythons here, and on PyPI for `pipx install`.
+   `email-print` was free on PyPI on 2026-12-03.
+4. Windows and macOS: their own service managers (Task Scheduler or a Windows
    service; launchd), behind `background.manager()`. The watcher's one-at-a-time
    lock uses `fcntl`, so Windows needs its own lock too. Setup's LibreOffice
    step only knows Linux package managers. `cmd_settings` opens the page with
    `webbrowser`, which works there already.
+5. Downloads for each OS besides pipx (an executable, script or AppImage; on
+   macOS perhaps a script, to avoid Gatekeeper's warning), and easy upgrading
+   and complete uninstalling. A bundled download should use pi-heif (decoding
+   only) rather than pillow-heif, whose wheels include the GPL x265 encoder.
 
 Decided for the guided setup (2026-12-03): it's setup only, not an installer for
 the program itself (a one-line installer can wait for Windows and macOS). It
