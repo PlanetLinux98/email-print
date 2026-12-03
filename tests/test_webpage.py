@@ -173,11 +173,12 @@ def test_pictures_fit_on_a_page_with_room_for_a_short_message():
 	assert "max-height: 182mm" in build("<p>x</p>")
 
 
-def test_shown_pictures_are_reported():
-	shown: set[str] = set()
-	build(
-		'<img src="cid:a@x"><img src="cid:missing">',
-		inline={"a@x": ("image/png", png()), "b@x": ("image/png", png())},
-		shown=shown,
+def test_pictures_left_out_leave_a_note():
+	doc = build(
+		'<p>Hi</p><img src="cid:a@x"><img src="cid:b@x">',
+		inline={"b@x": ("image/png", png())},
+		notes={"a@x": "Photo <a>.jpg: printed on a sheet of its own."},
 	)
-	assert shown == {"a@x"}
+	body = doc.split("<body>", 1)[1]
+	assert '<span class="email-print-note">Photo &lt;a&gt;.jpg: printed on a sheet of its own.</span>' in body
+	assert body.count("data:image/png") == 1

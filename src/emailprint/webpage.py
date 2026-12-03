@@ -74,9 +74,10 @@ def clean_css(css: str) -> str:
 
 
 class _Sanitizer(HTMLParser):
-	def __init__(self, picture: Callable[[str], str | None]):
+	def __init__(self, picture: Callable[[str], str | None], note: Callable[[str], str | None] | None = None):
 		super().__init__(convert_charrefs=True)
 		self.picture = picture
+		self.note = note
 		self.out: list[str] = []
 		self.dropping: list[str] = []
 		self.style: list[str] | None = None
@@ -107,6 +108,9 @@ class _Sanitizer(HTMLParser):
 			src = dict(attrs).get("src") or ""
 			data = self.picture(src.strip()) if src else None
 			if not data:
+				note = self.note(src.strip()) if self.note and src else None
+				if note:
+					self.out.append(f'<span class="email-print-note">{htmllib.escape(note, quote=False)}</span>')
 				return
 			kept.append(("src", data))
 		text = "".join(f' {n}="{htmllib.escape(v, quote=True)}"' for n, v in kept)
@@ -139,9 +143,13 @@ class _Sanitizer(HTMLParser):
 			self.out.append(htmllib.escape(data, quote=False))
 
 
-def sanitize(html: str, picture: Callable[[str], str | None]) -> str:
-	"""Rebuild HTML from allowed parts. `picture` turns an image address into a data: address, or None."""
-	s = _Sanitizer(picture)
+def sanitize(html: str, picture: Callable[[str], str | None], note: Callable[[str], str | None] | None = None) -> str:
+	"""Rebuild HTML from allowed parts.
+
+	`picture` turns an image address into a data: address, or None to leave the picture out.
+	`note`, for a picture left out, gives a line of text to show in its place, or None.
+	"""
+	s = _Sanitizer(picture, note)
 	s.feed(html)
 	s.close()
 	if s.style is not None:
@@ -280,7 +288,13 @@ def _page_css(media: Media) -> str:
 		" object-fit: contain; break-inside: avoid; }\n"
 		".email-print-header { font: 10pt Arial, Helvetica, sans-serif; color: #000; border-bottom: 1px solid #888;"
 		" padding-bottom: 6px; margin-bottom: 14px; }\n"
+		".email-print-note { display: block; font: italic 10pt Arial, Helvetica, sans-serif; color: #333;"
+		" margin: 8px 0; }\n"
 	)
+
+
+def _cid(src: str) -> str | None:
+	return unquote(src[4:]).strip("<> ") if src.lower().startswith("cid:") else None
 
 
 def build_document(
@@ -289,28 +303,31 @@ def build_document(
 	header: list[tuple[str, str]] | None = None,
 	inline: dict[str, Image] | None = None,
 	fetch: Callable[[list[str]], dict[str, Image]] | None = fetch_images,
-	shown: set[str] | None = None,
+	notes: dict[str, str] | None = None,
 ) -> str:
 	"""A complete, self-contained page: the sanitised HTML, its pictures, and an optional header.
 
-	`shown`, if given, collects the Content-IDs of the email's own pictures that the page shows.
+	`notes` maps the Content-IDs of the email's own pictures that aren't shown in the
+	page to a line of text that goes where each picture was.
 	"""
 	inline = inline or {}
+	notes = notes or {}
 	remote = fetch(image_sources(html)) if fetch else {}
 
 	def picture(src: str) -> str | None:
-		if src.lower().startswith("cid:"):
-			cid = unquote(src[4:]).strip("<> ")
+		if (cid := _cid(src)) is not None:
 			image = inline.get(cid)
-			if image and shown is not None:
-				shown.add(cid)
 			return data_uri(image) if image else None
 		if _DATA_IMAGE.match(src):
 			return src
 		image = remote.get(src)
 		return data_uri(image) if image else None
 
-	body = sanitize(html, picture)
+	def note(src: str) -> str | None:
+		cid = _cid(src)
+		return notes.get(cid) if cid is not None else None
+
+	body = sanitize(html, picture, note)
 	top = ""
 	if header:
 		rows = "".join(f"<div><b>{htmllib.escape(k)}:</b> {htmllib.escape(v)}</div>" for k, v in header)
