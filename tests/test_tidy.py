@@ -1,5 +1,7 @@
 """Tidying the mailbox: emails the printer has finished with go to Gmail's Trash after the days to keep them."""
 
+from __future__ import annotations
+
 import imaplib
 import signal
 from datetime import date, timedelta
