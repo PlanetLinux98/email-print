@@ -168,8 +168,12 @@ class PdfDocument:
 # --- Photos ----------------------------------------------------------------
 
 
-def prepare_photo(path: Path, media: Media, dpi: int, gray: bool) -> bytes:
-	"""Return a baseline JPEG, upright and turned to suit portrait paper."""
+def prepare_photo(path: Path, media: Media, dpi: int, gray: bool, borderless: bool = False) -> bytes:
+	"""Return a baseline JPEG, upright and turned to suit portrait paper.
+
+	Borderless photos are trimmed to the paper's shape, as printing to the edges needs:
+	the same small trim a photo lab makes.
+	"""
 	try:
 		with Image.open(path) as im:
 			im.load()
@@ -181,10 +185,15 @@ def prepare_photo(path: Path, media: Media, dpi: int, gray: bool) -> bytes:
 		bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
 		img = Image.alpha_composite(bg, img)
 	img = img.convert("L" if gray else "RGB")
-	left, top, right, bottom = media.printable_px(dpi)
-	box_w, box_h = right - left, bottom - top
+	if borderless:
+		box_w, box_h = media.size_px(dpi)
+	else:
+		left, top, right, bottom = media.printable_px(dpi)
+		box_w, box_h = right - left, bottom - top
 	if (img.width > img.height) != (box_w > box_h):
 		img = img.transpose(Image.Transpose.ROTATE_90)
+	if borderless:
+		img = _trim_to_shape(img, box_w / box_h)
 	if img.width > box_w or img.height > box_h:
 		img.thumbnail((box_w, box_h), Image.Resampling.LANCZOS)
 	quality = 92
@@ -193,6 +202,17 @@ def prepare_photo(path: Path, media: Media, dpi: int, gray: bool) -> bytes:
 		if len(out) <= 15 * 1024 * 1024 or quality <= 60:
 			return out
 		quality -= 10
+
+
+def _trim_to_shape(img: Image.Image, ratio: float) -> Image.Image:
+	"""Trim equally from both sides of the long edge so width / height == ratio."""
+	if img.width / img.height > ratio:
+		w = round(img.height * ratio)
+		x = (img.width - w) // 2
+		return img.crop((x, 0, x + w, img.height))
+	h = round(img.width / ratio)
+	y = (img.height - h) // 2
+	return img.crop((0, y, img.width, y + h))
 
 
 def _jpeg_bytes(img: Image.Image, quality: int) -> bytes:

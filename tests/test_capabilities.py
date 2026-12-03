@@ -1,5 +1,11 @@
 """What the program does with printers that can do less (or more) than the Canon."""
 
+import io
+
+import pypdfium2
+from PIL import Image
+
+from emailprint import jobs
 from emailprint.options import PrintOptions, help_text, parse_subject
 from emailprint.printer import Capabilities, Printer
 from emailprint.render import LETTER
@@ -65,3 +71,93 @@ def test_generic_help_has_every_option_and_no_printer_section():
 	for word in ("#colour", "#bw", "#double", "#single", "#draft", "#best", "#photo", "#copies2", "#pages5-", "#body"):
 		assert word in text
 	assert "Not supported" not in text
+
+
+# Borderless photos ---------------------------------------------------------------------------
+
+
+def _col(w: int, h: int, margin: int, media_type: str = "photographic") -> dict:
+	return {
+		"media-size": [{"x-dimension": [w], "y-dimension": [h]}],
+		"media-top-margin": [margin],
+		"media-bottom-margin": [margin],
+		"media-left-margin": [margin],
+		"media-right-margin": [margin],
+		"media-type": [media_type],
+	}
+
+
+def _attributes(database: list[dict]) -> dict:
+	return {
+		"printer-dns-sd-name": ["Photo Printer"],
+		"media-col-ready": [_col(21590, 27940, 300, "stationery")],
+		"media-col-database": database,
+	}
+
+
+def test_borderless_is_read_from_the_paper_list():
+	# Like a PIXMA: letter can be printed with no margins.
+	assert Capabilities.from_attributes(_attributes([_col(21590, 27940, 300), _col(21590, 27940, 0)])).borderless
+	# Like the MAXIFY GX2020: 5 mm is the least it allows.
+	assert not Capabilities.from_attributes(_attributes([_col(21590, 27940, 500)])).borderless
+	# Borderless only on other paper sizes doesn't count.
+	assert not Capabilities.from_attributes(_attributes([_col(10160, 15240, 0), _col(21590, 27940, 300)])).borderless
+
+
+def photo_printer(borderless: bool) -> Printer:
+	return printer_with(
+		formats={"image/pwg-raster", "image/jpeg"},
+		color_modes={"color", "monochrome"},
+		qualities={3, 4, 5},
+		media_types={"stationery", "photographic"},
+		borderless=borderless,
+	)
+
+
+def _margins(attrs: dict) -> list[int]:
+	col = attrs["media-col"].value
+	return [col[f"media-{side}-margin"].value for side in ("top", "bottom", "left", "right")]
+
+
+def test_photo_word_prints_photos_borderless_where_the_printer_can():
+	photo = parse_subject("#photo").options
+	p = photo_printer(True)
+	attrs = p.job_attributes(photo, "image/jpeg")
+	assert _margins(attrs) == [0, 0, 0, 0] and attrs["print-scaling"].value == "fill"
+	# Documents, and photos without #photo, keep their margins.
+	assert _margins(p.job_attributes(photo, "image/pwg-raster")) == [500] * 4
+	plain = p.job_attributes(PrintOptions(), "image/jpeg")
+	assert _margins(plain) == [500] * 4 and plain["print-scaling"].value == "fit"
+	# A printer that can't print borderless keeps its margins with #photo too.
+	assert _margins(photo_printer(False).job_attributes(photo, "image/jpeg")) == [500] * 4
+
+
+def test_help_mentions_borderless_only_where_it_happens():
+	assert "photos fill the paper to its edges" in photo_printer(True).help_text(PrintOptions())
+	assert "photos fill the paper to its edges" not in photo_printer(False).help_text(PrintOptions())
+	assert "#photo: when photo paper is loaded" in photo_printer(False).help_text(PrintOptions())
+
+
+def _preview_corner(item, printer: Printer) -> tuple[int, int, int]:
+	data, _, _ = jobs.preview_pdf([item], printer, parse_subject("#photo").options, dpi=50)
+	return pypdfium2.PdfDocument(data)[0].render(scale=50 / 72).to_pil().convert("RGB").getpixel((1, 1))
+
+
+def test_borderless_photo_is_trimmed_to_the_paper_and_fills_the_preview(tmp_path):
+	path = tmp_path / "wide.jpg"
+	Image.new("RGB", (4000, 2000), (200, 30, 30)).save(path)  # 2:1, much wider than letter
+	photo = parse_subject("#photo").options
+
+	edge = photo_printer(True)
+	item = jobs.prepare(path, photo, edge, tmp_path)
+	assert item.borderless
+	with Image.open(io.BytesIO(item.jpeg)) as im:
+		# Turned to portrait and trimmed to letter's shape (8.5 x 11).
+		assert abs(im.width / im.height - 8.5 / 11) < 0.01
+	red, green, _ = _preview_corner(item, edge)
+	assert red > 150 and green < 100  # the photo reaches the corner
+
+	margins = photo_printer(False)
+	item = jobs.prepare(path, photo, margins, tmp_path)
+	assert not item.borderless
+	assert _preview_corner(item, margins) == (255, 255, 255)

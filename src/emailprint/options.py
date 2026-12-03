@@ -229,7 +229,11 @@ _HELP: tuple[tuple[str, tuple[tuple[str | None, str, str], ...]], ...] = (
 			("draft", "#draft", "faster, uses less ink"),
 			(None, "#normal", "normal quality"),
 			("high", "#high or #best", "best quality"),
-			("photo", "#photo", "photo paper, best quality, one-sided"),
+			(
+				"photo",
+				"#photo",
+				"when photo paper is loaded, print with the photo paper setting at best quality, one-sided",
+			),
 		),
 	),
 	(
@@ -244,7 +248,7 @@ _HELP: tuple[tuple[str, tuple[tuple[str | None, str, str], ...]], ...] = (
 	(
 		"The email itself",
 		(
-			(None, "#body", "also print the message when there are attachments"),
+			(None, "#body", "also print the message when there are attachments or photos"),
 			(None, "#latest", "leave out earlier messages quoted in a reply"),
 		),
 	),
@@ -262,13 +266,14 @@ def help_text(
 	printer: str | None = None,
 	defaults: str | None = None,
 	unsupported: Mapping[str, str] | None = None,
+	borderless: bool = False,
 ) -> str:
 	"""The #help reply.
 
 	Options the printer can do come first, by section. Options it can't do are
 	listed last, under their own heading, with what printing does instead.
 	`unsupported` maps option keys ("colour", "double", "draft", "high", "photo")
-	to that explanation.
+	to that explanation. `borderless` says #photo prints photos to the paper's edges.
 	"""
 	unsupported = unsupported or {}
 	lines = []
@@ -281,7 +286,11 @@ def help_text(
 	if defaults:
 		lines.append(f"With no words added, emails print like this: {defaults}.")
 	for section, entries in _HELP:
-		shown = [f"{words}: {what}" for key, words, what in entries if key not in unsupported]
+		shown = [
+			f"{words}: {what}" + (", photos fill the paper to its edges" if key == "photo" and borderless else "")
+			for key, words, what in entries
+			if key not in unsupported
+		]
 		if shown:
 			lines += ["", section, *shown]
 	missing = [

@@ -38,11 +38,12 @@ Option words start with `#` and can go anywhere in the subject, in any case.
 - `#colour` / `#color`, or `#bw` / `#grey` / `#mono`
 - `#double` / `#duplex`, or `#single`
 - `#draft`, `#normal`, `#high` / `#best`
-- `#photo`: photo paper, best quality, one-sided
+- `#photo`: when photo paper is loaded, print with the photo paper setting at
+  best quality, one-sided; on printers that can, photos print borderless
 - `#copies2`, `#copies 2` or `#2copies`
 - `#pages1-3`, `#pages1,3,5-7`, `#pages 1, 3, 5,6-7`, `#pages5-` (to the end);
   any kind of dash works, overlaps are merged, pages print in document order
-- `#body`: also print the message when there are attachments
+- `#body`: also print the message when there are attachments or photos
 - `#latest`: leave out earlier messages quoted in a reply
 - `#test`: reply with what would print, without printing
 - `#help`: reply with the options this printer supports, then any it doesn't
@@ -70,11 +71,13 @@ Every default has its own option word, so options still work if you change them.
   the attachments print unless `#body` is added (HP printed the body every time).
   A short header (from, date, subject) starts the message. Forwarded emails print
   in full; quoted replies are included unless `#latest` is used.
-- **Photos** print one per sheet, sized to fit. A photo placed inside the
-  message, as iPhones do, prints once: on its own sheet when only the photo
-  prints, or inside the message when the message prints (`#body`), sized to
-  leave room for the text on the same sheet, as HP's ePrint does. With `#photo`,
-  photos always get sheets of their own and the message prints without them.
+- **Photos** print one per sheet, as large as the printer allows: inside its
+  smallest margins, or to the edges of the paper with `#photo` on printers that
+  can print borderless (the photo is then trimmed slightly to the paper's shape).
+  A photo placed inside the message, as iPhones do, is treated as an attachment:
+  it gets its own sheet, and when the message prints too (`#body`, or a message
+  longer than a short note) a line in the message says where each photo was.
+  Small pictures in a message, like logos, stay in it.
 - **Formatted emails** print as they look in a mail app. The web engine is
   Google's headless Chrome (chrome-headless-shell from Chrome for Testing, about
   130 MB), an optional download kept in `~/.local/share/email-print/web-engine`.

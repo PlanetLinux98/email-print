@@ -49,6 +49,7 @@ class Capabilities:
 	qualities: set[int]
 	media_types: set[str]
 	max_copies: int
+	borderless: bool = False  # photos can be printed to the edges of the loaded paper
 
 	@classmethod
 	def from_attributes(cls, a: dict[str, list[Any]]) -> Capabilities:
@@ -71,6 +72,7 @@ class Capabilities:
 			qualities=set(a.get("print-quality-supported", [4])),
 			media_types=set(a.get("media-type-supported", [])),
 			max_copies=copies[1] if isinstance(copies, tuple) else 1,
+			borderless=_borderless(a, media),
 		)
 
 	@property
@@ -103,6 +105,23 @@ def _ready_media(a: dict[str, list[Any]]) -> Media:
 		bottom=margin("media-bottom-margin"),
 		media_type=col.get("media-type", ["stationery"])[0],
 	)
+
+
+_MARGINS = ("media-top-margin", "media-bottom-margin", "media-left-margin", "media-right-margin")
+
+
+def _borderless(a: dict[str, list[Any]], media: Media) -> bool:
+	"""Whether the printer lists the loaded paper size with no margins (borderless printing)."""
+	database = a.get("media-col-database")
+	if not database:
+		return all(0 in a.get(f"{m}-supported", []) for m in _MARGINS)
+	for col in database:
+		size = col.get("media-size", [{}])[0]
+		if (size.get("x-dimension", [None])[0], size.get("y-dimension", [None])[0]) != (media.width, media.height):
+			continue
+		if all(col.get(m, [None])[0] == 0 for m in _MARGINS):
+			return True
+	return False
 
 
 # --- Status ----------------------------------------------------------------
@@ -260,17 +279,22 @@ class Printer:
 
 	# Job attributes -----------------------------------------------------
 
-	def _media_col(self, opts: PrintOptions) -> dict[str, Any]:
+	def borderless(self, opts: PrintOptions) -> bool:
+		"""Whether photos with these options print to the edges of the paper."""
+		return self.caps.borderless and JPEG in self.caps.formats and self.effective(opts).photo
+
+	def _media_col(self, opts: PrintOptions, borderless: bool = False) -> dict[str, Any]:
 		m = self.caps.media
 		media_type = m.media_type
 		if opts.photo and self.caps.photo_media_type:
 			media_type = self.caps.photo_media_type
+		margins = (0, 0, 0, 0) if borderless else (m.top, m.left, m.right, m.bottom)
 		return {
 			"media-size": {"x-dimension": ipp.integer(m.width), "y-dimension": ipp.integer(m.height)},
-			"media-top-margin": ipp.integer(m.top),
-			"media-left-margin": ipp.integer(m.left),
-			"media-right-margin": ipp.integer(m.right),
-			"media-bottom-margin": ipp.integer(m.bottom),
+			"media-top-margin": ipp.integer(margins[0]),
+			"media-left-margin": ipp.integer(margins[1]),
+			"media-right-margin": ipp.integer(margins[2]),
+			"media-bottom-margin": ipp.integer(margins[3]),
 			"media-type": ipp.keyword(media_type),
 		}
 
@@ -318,19 +342,26 @@ class Printer:
 
 	def help_text(self, defaults: PrintOptions) -> str:
 		"""The #help reply for this printer."""
-		return help_text(self.caps.name, self.effective(defaults).describe(), self.unsupported_options())
+		return help_text(
+			self.caps.name,
+			self.effective(defaults).describe(),
+			self.unsupported_options(),
+			borderless=self.borderless(replace(defaults, photo=True)),
+		)
 
 	def job_attributes(self, opts: PrintOptions, document_format: str) -> dict[str, Any]:
+		borderless = document_format == JPEG and self.borderless(opts)
 		attrs: dict[str, Any] = {
 			"print-color-mode": ipp.keyword(self._color_mode(opts)),
 			"print-quality": ipp.enum(self._quality(opts)),
-			"media-col": ipp.collection(self._media_col(opts)),
+			"media-col": ipp.collection(self._media_col(opts, borderless)),
 		}
 		if document_format == PWG_RASTER:
 			attrs["sides"] = ipp.keyword(self._sides(opts))
 		else:
 			attrs["sides"] = ipp.keyword(SINGLE)
-			attrs["print-scaling"] = ipp.keyword("fit")
+			# A borderless photo is already trimmed to the paper's shape, so "fill" crops nothing more.
+			attrs["print-scaling"] = ipp.keyword("fill" if borderless else "fit")
 			if opts.copies > 1:
 				attrs["copies"] = ipp.integer(min(opts.copies, self.caps.max_copies))
 		return attrs

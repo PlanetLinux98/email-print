@@ -18,6 +18,7 @@ class PrintItem:
 	name: str
 	source: PageSource | None = None  # documents
 	jpeg: bytes | None = None  # photos
+	borderless: bool = False  # a photo printed to the edges of the paper
 	indexes: list[int] = field(default_factory=list)
 	total_pages: int = 0
 	missing: list[int] = field(default_factory=list)
@@ -82,7 +83,9 @@ def prepare(
 	dpi = printer.caps.raster_dpi
 	kind = _kind(path)
 	if kind == "photo":
-		return PrintItem(name, jpeg=render.prepare_photo(path, media, dpi, gray=opts.color == MONO))
+		borderless = printer.borderless(opts)
+		jpeg = render.prepare_photo(path, media, dpi, gray=opts.color == MONO, borderless=borderless)
+		return PrintItem(name, jpeg=jpeg, borderless=borderless)
 	if kind == "pdf":
 		source: PageSource = render.PdfDocument(path)
 	elif kind == "text":
@@ -142,6 +145,9 @@ def preview_pdf(
 			break
 		if item.is_photo:
 			with Image.open(io.BytesIO(item.jpeg)) as photo:  # type: ignore[arg-type]
+				if item.borderless:  # already trimmed to the paper's shape
+					pages.append(photo.convert("RGB").resize(size, Image.Resampling.LANCZOS))
+					continue
 				fitted = ImageOps.contain(photo.convert("RGB"), (right - left, bottom - top))
 			page = Image.new("RGB", size, "white")
 			page.paste(fitted, (left + (right - left - fitted.width) // 2, top + (bottom - top - fitted.height) // 2))
