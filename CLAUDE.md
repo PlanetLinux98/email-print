@@ -5,10 +5,9 @@ the design, the decisions already made, and the commands.
 
 ## Working here
 
-- Python 3.14 in `.venv`: `python -m venv .venv && .venv/bin/pip install -e '.[test]'`. This
-  `.venv` has pillow-heif for iPhone photos, from before pi-heif became a dependency;
-  `render.py` takes either. The package supports Python 3.11 and newer: GitHub
-  Actions tests 3.11 to 3.14, so check new standard-library features against 3.11.
+- Python 3.14 in `.venv`: `python -m venv .venv && .venv/bin/pip install -e '.[test]'`.
+  The package supports Python 3.11 and newer: GitHub Actions tests 3.11 to 3.14,
+  so check new standard-library features against 3.11.
 - Tests: `.venv/bin/pytest`. The printing tests use CUPS's `ippeveprinter`, run
   with `-c true` so jobs finish at once (without a command it pretends to print
   for 5 to 15 seconds a job). Started with an attributes file (`-a`) it lists URF
@@ -16,45 +15,18 @@ the design, the decisions already made, and the commands.
   engine tests run only when the web engine is installed.
 - Lint and format before committing: `.venv/bin/ruff check src tests && .venv/bin/ruff format src tests`
   (tabs, 120 columns).
-- The owner is happy for work to be committed once it's tested and passing. There's
-  no remote yet: ask before adding one or pushing.
-- Ask before downloading anything, giving the file, where it's from and its size.
+- Keep real email addresses out of committed files and tests: use example.com.
+- The Gmail app password and the settings page's key are kept beside the settings
+  (`~/.config/email-print/app-password` and `settings-key`). Never read, print or
+  copy them: setup and `email-print settings` use them.
+- CLAUDE.local.md, if there is one, has notes for one computer, kept out of git.
 
-## Private things
+## Trying things safely
 
-- The Gmail app password is in `~/.config/email-print/app-password`. Never read,
-  print or copy it, and never ask for it in chat: the owner enters it only through
-  `email-print setup` or the settings page's Mailbox page. Don't type it into the
-  page in the browser pane either.
-- The settings page's key is in `~/.config/email-print/settings-key`. Don't read or
-  print it either: `email-print settings` opens the page with it.
-- `~/.config/email-print/config.toml` holds the owner's email addresses. Keep real
-  addresses out of committed files and tests (use example.com), and out of
-  anything sent to outside services.
-
-## This computer's setup
-
-- The printer is a Canon MAXIFY GX2020, which calls itself "Canon GX2000 series".
-  It takes only 600 dpi PWG raster or URF, and JPEG.
-- The web engine for formatted emails is installed in `~/.local/share/email-print/web-engine`.
-- `~/.local/bin/email-print` is a link to this checkout's `.venv/bin/email-print`,
-  so `email-print` works in the owner's terminals (fish and zsh).
-- The watcher runs as the systemd user service `email-print.service`, with
-  lingering on (installed 2026-12-03). `email-print service` shows how it's doing
-  and its latest messages. It runs this checkout's `.venv`, so after changing the
-  code, restart it: `systemctl --user restart email-print`. Don't also run
-  `email-print watch` by hand: it refuses while the service holds the lock. The
-  program's records are in `~/.local/state/email-print`.
-- The service also shows the settings page at `http://127.0.0.1:8631/`. To look at
-  it, run `email-print settings` (it opens the default browser, and prints a link
-  with the key, so redirect its output away from chat). In the browser pane, the
-  key cookie from an earlier visit may still be there. Saving on the page changes
-  the real settings.
-- To try setup without touching the real settings, point `EMAIL_PRINT_CONFIG`
-  and `EMAIL_PRINT_STATE` at the scratchpad, with `[web]` `port = 18641` in that
-  config, and set `BROWSER=true` so it doesn't open the default browser. Its key
-  is beside that config. Don't press "Run it in the background" there: there's
-  one service, so that would replace the real one.
+- Setup on a test copy, without touching the real settings: point
+  `EMAIL_PRINT_CONFIG` and `EMAIL_PRINT_STATE` at a scratch folder, with `[web]`
+  `port = 18641` in that config, and set `BROWSER=true` so it doesn't open the
+  default browser. Its key is beside that config.
 - `email-print tidy` counts the old emails the watcher would move to Gmail's Trash
   (opening All Mail read-only); only `tidy --now` and the watcher's daily tidy
   move anything.
@@ -76,10 +48,11 @@ in this order:
 2. Done 2026-12-03: setup either way: a first-time setup in the browser
    alongside the terminal one, both writing the same settings; `setup STEP` for
    one step, and `settings --text`.
-3. Publishing: on GitHub (the owner is open to it; ask before creating the repo
-   or pushing), MIT licence, tests on GitHub Actions across Python versions
-   rather than installing other Pythons here, and on PyPI for `pipx install`.
-   `email-print` was free on PyPI on 2026-12-03.
+3. Publishing: on GitHub (public, under the owner's account PlanetLinux98; ask
+   before creating the repo or pushing), MIT licence, tests on GitHub Actions
+   across Python versions rather than installing other Pythons here, and on PyPI
+   for `pipx install`, by trusted publishing from `publish.yml`. Ready locally
+   2026-12-03; the name was still being chosen.
 4. Windows and macOS: their own service managers (Task Scheduler or a Windows
    service; launchd), behind `background.manager()`. The watcher's one-at-a-time
    lock uses `fcntl`, so Windows needs its own lock too. Setup's LibreOffice
