@@ -197,3 +197,14 @@ def test_a_failed_layout_says_what_the_engine_said(tmp_path):
 		render.html_to_pdf(page, tmp_path / "out.pdf", str(engine))
 	assert str(caught.value) == "the page couldn't be laid out for printing"
 	assert caught.value.__notes__ == ["The web engine said:\nstarting\nNo usable sandbox!"]
+
+
+def test_chrome_s_fatal_line_is_kept_rather_than_its_crash_dump(tmp_path):
+	log = tmp_path / "engine.log"
+	log.write_text(
+		"[1:1:1203/225106.1:ERROR:bus.cc(407)] Failed to connect to the bus\n"
+		"[1:1:1203/225106.2:FATAL:zygote_host_impl_linux.cc(132)] No usable sandbox!\n"
+		+ "".join(f"#{i} 0x56b97b36602a frame\n" for i in range(20))
+		+ "  r8: 0000000000000016  r9: 00000000000006e5\n"
+	)
+	assert render.last_lines(log) == "[1:1:1203/225106.2:FATAL:zygote_host_impl_linux.cc(132)] No usable sandbox!"
