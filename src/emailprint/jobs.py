@@ -84,7 +84,9 @@ def prepare(
 	kind = _kind(path)
 	if kind == "photo":
 		borderless = printer.borderless(opts)
-		jpeg = render.prepare_photo(path, media, dpi, gray=opts.color == MONO, borderless=borderless)
+		jpeg = render.prepare_photo(
+			path, printer.photo_media(opts), dpi, gray=opts.color == MONO, borderless=borderless
+		)
 		return PrintItem(name, jpeg=jpeg, borderless=borderless)
 	if kind == "pdf":
 		source: PageSource = render.PdfDocument(path)
@@ -137,7 +139,6 @@ def preview_pdf(
 	media = printer.caps.media
 	channels = 3 if printer.effective(opts).color == COLOR else 1
 	size = media.size_px(dpi)
-	left, top, right, bottom = media.printable_px(dpi)
 	total = sum(1 if i.is_photo else len(i.indexes) for i in items)
 	pages: list[Image.Image] = []
 	for item in items:
@@ -148,6 +149,7 @@ def preview_pdf(
 				if item.borderless:  # already trimmed to the paper's shape
 					pages.append(photo.convert("RGB").resize(size, Image.Resampling.LANCZOS))
 					continue
+				left, top, right, bottom = printer.photo_media(opts).printable_px(dpi)
 				fitted = ImageOps.contain(photo.convert("RGB"), (right - left, bottom - top))
 			page = Image.new("RGB", size, "white")
 			page.paste(fitted, (left + (right - left - fitted.width) // 2, top + (bottom - top - fitted.height) // 2))

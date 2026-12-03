@@ -71,9 +71,11 @@ Every default has its own option word, so options still work if you change them.
   the attachments print unless `#body` is added (HP printed the body every time).
   A short header (from, date, subject) starts the message. Forwarded emails print
   in full; quoted replies are included unless `#latest` is used.
-- **Photos** print one per sheet, as large as the printer allows: inside its
-  smallest margins, or to the edges of the paper with `#photo` on printers that
-  can print borderless (the photo is then trimmed slightly to the paper's shape).
+- **Photos** print one per sheet, sized to fit inside the paper's usual
+  margins. With `#photo` they print as large as the printer allows: to the edges
+  of the paper on printers that can print borderless (the photo is then trimmed
+  slightly to the paper's shape), otherwise inside the smallest margins the
+  printer lists for that paper.
   A photo placed inside the message, as iPhones do, is treated as an attachment:
   it gets its own sheet, and when the message prints too (`#body`, or a message
   longer than a short note) a line in the message says where each photo was.

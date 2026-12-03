@@ -161,3 +161,39 @@ def test_borderless_photo_is_trimmed_to_the_paper_and_fills_the_preview(tmp_path
 	item = jobs.prepare(path, photo, margins, tmp_path)
 	assert not item.borderless
 	assert _preview_corner(item, margins) == (255, 255, 255)
+
+
+def test_smallest_margins_for_photos_are_read_from_the_paper_list():
+	# A printer whose usual margins (from media-col-ready) are 3 mm but can go to 1.5 mm on photo paper.
+	caps = Capabilities.from_attributes(
+		_attributes(
+			[
+				_col(21590, 27940, 300, "stationery"),
+				_col(21590, 27940, 100, "stationery"),
+				_col(21590, 27940, 150, "photographic"),
+				_col(10160, 15240, 50, "photographic"),
+			]
+		)
+		| {"media-type-supported": ["stationery", "photographic"]}
+	)
+	assert caps.photo_margins == (150, 150, 150, 150)  # photo paper entries first, this paper size only
+	assert not caps.borderless
+	# Like the MAXIFY GX2020: its usual margins are already its smallest.
+	assert Capabilities.from_attributes(_attributes([_col(21590, 27940, 500)])).photo_margins == (500, 500, 500, 500)
+
+
+def test_photo_word_uses_the_smallest_margins_where_borderless_isnt_possible():
+	p = printer_with(
+		formats={"image/pwg-raster", "image/jpeg"},
+		media_types={"stationery", "photographic"},
+		photo_margins=(300, 340, 340, 300),
+	)
+	photo = parse_subject("#photo").options
+	assert _margins(p.job_attributes(photo, "image/jpeg")) == [300, 300, 340, 340]
+	assert p.job_attributes(photo, "image/jpeg")["print-scaling"].value == "fit"
+	# Documents, and photos without #photo, keep the usual margins.
+	assert _margins(p.job_attributes(photo, "image/pwg-raster")) == [500] * 4
+	assert _margins(p.job_attributes(PrintOptions(), "image/jpeg")) == [500] * 4
+	# Margins larger than the usual ones are never used.
+	wider = printer_with(formats={"image/jpeg"}, photo_margins=(800, 800, 800, 800))
+	assert _margins(wider.job_attributes(photo, "image/jpeg")) == [500] * 4
