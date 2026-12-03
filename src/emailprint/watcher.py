@@ -174,6 +174,11 @@ def days_text(days: int) -> str:
 	return f"{days} day{'s' if days != 1 else ''}"
 
 
+def keeping_text(days: int) -> str:
+	"""What happens to old emails, for the owner."""
+	return f"to Gmail's Trash after {days_text(days)}" if days > 0 else "all kept"
+
+
 def tidy_query(days: int) -> str:
 	return gmail.tidy_query(days, done=(PRINTED, NOT_PRINTED), keep=(WAITING,))
 
