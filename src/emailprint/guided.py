@@ -10,10 +10,14 @@ Then it offers to email the owner the instructions for printing.
 
 Running it again goes through the same steps; pressing Enter keeps each answer.
 Each step is saved as it's finished, so stopping part way loses nothing.
+`email-print setup STEP` goes through just one step, to change one thing, and
+`settings_text` shows them all, for computers without a browser for the
+settings page.
 """
 
 from __future__ import annotations
 
+import contextvars
 import getpass
 import os
 import platform
@@ -28,6 +32,8 @@ from .options import MONO, SINGLE, help_text
 from .printer import Printer
 
 STEPS = 6
+# The steps that can be run on their own, by name, in order.
+STEP_NAMES = ("printer", "printing", "mailbox", "senders", "extras", "background", "instructions")
 APP_PASSWORDS = "https://myaccount.google.com/apppasswords"
 LIBREOFFICE = "https://www.libreoffice.org/download/"
 
@@ -70,9 +76,12 @@ def choose(say: Say, prompt: str, options: list[str], current: int | None = None
 	return int(answer) - 1
 
 
+_one_step = contextvars.ContextVar("one_step", default=False)
+
+
 def heading(say: Say, n: int, title: str) -> None:
 	say("")
-	say(f"Step {n} of {STEPS}: {title}")
+	say(title[0].upper() + title[1:] if _one_step.get() else f"Step {n} of {STEPS}: {title}")
 
 
 def terminal() -> bool:
@@ -302,8 +311,10 @@ def extras_step(cfg: config.Config, say: Say) -> None:
 # 6. Running in the background --------------------------------------------
 
 
-def install_service(mgr: background.Systemd, say: Say) -> int:
-	"""Install (or update) the background service and start it. The command line's `service install` too."""
+def install_service(mgr: background.Systemd, say: Say, holding_lock: bool = False) -> int:
+	"""Install (or update) the background service and start it. The command line's `service install` too.
+	holding_lock: the caller holds the watcher's lock (the settings page shown from a terminal window),
+	so it isn't another watcher."""
 	cfg = config.load()
 	if not cfg.mail.address or not credentials.password_path().exists():
 		say("Set up the mailbox first: email-print setup")
@@ -312,7 +323,7 @@ def install_service(mgr: background.Systemd, say: Say) -> int:
 		say("Choose the printer first: email-print setup")
 		return 1
 	again = mgr.installed()
-	elsewhere = not again and watcher.is_running()
+	elsewhere = not again and not holding_lock and watcher.is_running()
 	lingering = mgr.install(background.command(), background.passed_on())
 	say(f"{'Updated and restarted' if again else 'Installed and started'} the background service ({mgr.unit_path}).")
 	if lingering:
@@ -379,6 +390,9 @@ def instructions_step(cfg: config.Config, printer: Printer | None, say: Say) -> 
 	owner = cfg.mail.owner
 	password = credentials.load_password()
 	if not owner or not password:
+		if _one_step.get():
+			say("The instructions go to your own address, from the printer's mailbox: set those up first.")
+			say("To do that: email-print setup mailbox, then: email-print setup senders")
 		return
 	say("")
 	if not yes(say, f"Email {owner} the instructions for printing, to keep or forward to people who'll print?"):
@@ -419,3 +433,116 @@ def run(say: Say) -> int:
 	say(f"All set. Email sent to {m.address} prints on {cfg.printer.name or 'the printer'}.")
 	say(f"Who can print: {WHO[m.who_can_print]}. Old emails: {watcher.keeping_text(m.keep_days)}.")
 	return 0
+
+
+# One step at a time --------------------------------------------------------
+
+
+def _printer_if_answering(cfg: config.Config) -> Printer | None:
+	try:
+		return service.connect(cfg)
+	except (service.PrinterNotFound, ipp.IPPError):
+		return None
+
+
+def run_step(name: str, say: Say) -> int:
+	"""Go through one step of the setup, to change just that."""
+	cfg = config.load()
+	token = _one_step.set(True)
+	try:
+		if name == "printer":
+			printer_step(cfg, say)
+		elif name == "printing":
+			defaults_step(cfg, say)
+		elif name == "mailbox":
+			if not mailbox_step(cfg, say):
+				say("The mailbox wasn't changed.")
+				return 1
+			_restart_for_new_account(say)
+		elif name == "senders":
+			senders_step(cfg, say)
+		elif name == "extras":
+			extras_step(cfg, say)
+		elif name == "background":
+			background_step(say)
+		elif name == "instructions":
+			instructions_step(cfg, _printer_if_answering(cfg), say)
+		else:
+			raise ValueError(f"no setup step called {name}")
+	except (KeyboardInterrupt, EOFError):
+		say("")
+		say("Stopped. Anything already answered is saved.")
+		return 130
+	finally:
+		_one_step.reset(token)
+	return 0
+
+
+def _restart_for_new_account(say: Say) -> None:
+	"""The watcher signs in when it starts, so the service restarts to use the account just saved."""
+	mgr = background.manager()
+	if mgr is None or not mgr.installed():
+		return
+	try:
+		mgr.restart_if_running()
+	except background.ServiceError as e:
+		say(f"Couldn't restart the background service: {e}")
+		return
+	say("The background service restarted, to sign in with it.")
+
+
+# The settings as text ------------------------------------------------------
+
+
+def limits_text(m: config.Mail) -> str:
+	limits = []
+	if m.pages_per_email:
+		limits.append(f"{m.pages_per_email} pages per email")
+	if m.pages_per_day:
+		limits.append(f"{m.pages_per_day} pages a day")
+	return ", ".join(limits) + " (not for you)" if limits else "none"
+
+
+def settings_text(cfg: config.Config) -> list[str]:
+	"""Every setting, for reading in a terminal."""
+	m, p = cfg.mail, cfg.printer
+	mailbox = m.address or "not set up"
+	if m.address and not credentials.password_path().exists():
+		mailbox += " (no app password saved)"
+	if version := webengine.installed_version():
+		formatted = f"print as they look (web engine version {version})"
+	elif other := render.find_browser(cfg.tools.browser or None):
+		formatted = f"laid out with {other}"
+	else:
+		formatted = "print as plain text (the web engine isn't installed)"
+	office = "print" if render.find_office(cfg.tools.office or None) else "don't print (LibreOffice isn't installed)"
+	mgr = background.manager()
+	if mgr is None:
+		running = f"Running in the background isn't available on {platform.system()} yet."
+	elif problem := mgr.unavailable():
+		running = problem
+	else:
+		running = mgr.status(messages=0).summary()[0]
+	return [
+		f"Printer: {p.name or p.uri or 'not chosen'}",
+		f"How emails print: {cfg.print_options().describe()}",
+		f"The printer's Gmail address: {mailbox}",
+		f"Your own address: {m.owner or 'none'}",
+		f"Who can print: {WHO.get(m.who_can_print, m.who_can_print)}",
+		"Approved senders: " + (", ".join(m.approved) if m.approved else "none"),
+		f"Page limits: {limits_text(m)}",
+		f"Old emails: {watcher.keeping_text(m.keep_days)}",
+		f"Formatted emails: {formatted}",
+		f"Word, Excel and PowerPoint files: {office}",
+		running,
+		"",
+		"To change something, go through its step of the setup:",
+		"  email-print setup printer       which printer",
+		"  email-print setup printing      colour, sides and quality when an email doesn't say",
+		"  email-print setup mailbox       the printer's Gmail address and app password",
+		"  email-print setup senders       your address, who can print, and old emails",
+		"  email-print setup extras        the web engine and LibreOffice",
+		"  email-print setup background    running in the background",
+		"  email-print setup instructions  email yourself the instructions for printing",
+		"Approved senders: email-print approve someone@example.com",
+	]

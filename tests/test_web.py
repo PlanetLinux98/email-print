@@ -440,7 +440,26 @@ class Structure(HTMLParser):
 			self.fields.append(a.get("id", ""))
 
 
-@pytest.mark.parametrize("path", ["/", "/approvals", "/printer", "/mailbox", "/background", "/printer/find"])
+@pytest.mark.parametrize(
+	"path",
+	[
+		"/",
+		"/approvals",
+		"/printer",
+		"/mailbox",
+		"/background",
+		"/printer/find",
+		"/setup",
+		"/setup/printer",
+		"/setup/printer/find",
+		"/setup/printing",
+		"/setup/mailbox",
+		"/setup/senders",
+		"/setup/extras",
+		"/setup/background",
+		"/setup/done",
+	],
+)
 def test_every_page_has_one_heading_and_labelled_fields(page, monkeypatch, path):
 	monkeypatch.setattr(discovery, "browse", lambda seconds=4.0: [])
 	hold(page.state)
