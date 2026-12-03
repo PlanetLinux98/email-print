@@ -18,7 +18,10 @@ the design, the decisions already made, and the commands.
 
 - The Gmail app password is in `~/.config/email-print/app-password`. Never read,
   print or copy it, and never ask for it in chat: the owner enters it only through
-  `email-print setup`.
+  `email-print setup` or the settings page's Mailbox page. Don't type it into the
+  page in the browser pane either.
+- The settings page's key is in `~/.config/email-print/settings-key`. Don't read or
+  print it either: `email-print settings` opens the page with it.
 - `~/.config/email-print/config.toml` holds the owner's email addresses. Keep real
   addresses out of committed files and tests (use example.com), and out of
   anything sent to outside services.
@@ -34,6 +37,11 @@ the design, the decisions already made, and the commands.
   code, restart it: `systemctl --user restart email-print`. Don't also run
   `email-print watch` by hand: it refuses while the service holds the lock. The
   program's records are in `~/.local/state/email-print`.
+- The service also shows the settings page at `http://127.0.0.1:8631/`. To look at
+  it, run `email-print settings` (it opens the default browser, and prints a link
+  with the key, so redirect its output away from chat). In the browser pane, the
+  key cookie from an earlier visit may still be there. Saving on the page changes
+  the real settings.
 - `email-print tidy` counts the old emails the watcher would move to Gmail's Trash
   (opening All Mail read-only); only `tidy --now` and the watcher's daily tidy
   move anything.
@@ -44,20 +52,29 @@ the design, the decisions already made, and the commands.
 
 ## What's next
 
-README calls the work so far phases 1 to 4 (printing, the mailbox, running in
-the background on Linux, the guided setup in `guided.py`). Next:
+README calls the work so far phases 1 to 5 (printing, the mailbox, running in
+the background on Linux, the guided setup in `guided.py`, the settings page in
+`web.py` and `pages.py`). Next:
 
-1. A settings page in the browser.
-2. Windows and macOS: their own service managers (Task Scheduler or a Windows
+1. Windows and macOS: their own service managers (Task Scheduler or a Windows
    service; launchd), behind `background.manager()`. The watcher's one-at-a-time
    lock uses `fcntl`, so Windows needs its own lock too. Setup's LibreOffice
-   step only knows Linux package managers.
+   step only knows Linux package managers. `cmd_settings` opens the page with
+   `webbrowser`, which works there already.
 
 Decided for the guided setup (2026-12-03): it's setup only, not an installer for
 the program itself (a one-line installer can wait for Windows and macOS). It
 offers to run the LibreOffice install with sudo, showing the command first. Its
 checks are flash-and-beep when choosing the printer and the instructions email to
 the owner; it doesn't offer a test page.
+
+Decided for the settings page (2026-12-03): this computer only (127.0.0.1, with
+a key); always available, shown by the watcher, so the service keeps it running;
+the app password can be changed on it. The main settings are on the opening
+page, and the rest (approvals, printer and ink, mailbox, the service and its
+messages) are on their own pages in the navigation, so they don't get in the way.
+It runs inside the watcher's process, taking turns with it, so only one process
+writes the records. No scripts, and it should stay usable with a screen reader.
 
 Ideas offered but not asked for yet:
 

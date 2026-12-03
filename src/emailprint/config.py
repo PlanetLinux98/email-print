@@ -70,6 +70,11 @@ class Tools:
 	office: str = ""  # path to LibreOffice's soffice, if not found automatically
 
 
+@dataclass
+class Web:
+	port: int = 8631  # the settings page, at http://127.0.0.1:8631 on this computer only
+
+
 WHO_CAN_PRINT = ("anyone", "ask", "approved")
 
 
@@ -96,6 +101,7 @@ class Config:
 	defaults: Defaults = field(default_factory=Defaults)
 	mail: Mail = field(default_factory=Mail)
 	tools: Tools = field(default_factory=Tools)
+	web: Web = field(default_factory=Web)
 
 	def print_options(self) -> PrintOptions:
 		d = self.defaults
@@ -118,6 +124,7 @@ def load(path: Path | None = None) -> Config:
 		("defaults", cfg.defaults),
 		("mail", cfg.mail),
 		("tools", cfg.tools),
+		("web", cfg.web),
 	):
 		for key, value in data.get(section, {}).items():
 			current = getattr(obj, key, None)

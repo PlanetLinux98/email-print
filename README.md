@@ -5,8 +5,8 @@ that's always on watches a mailbox and prints what arrives, straight to the
 printer over the network.
 
 Status: printing (phase 1), the mailbox (phase 2), running in the background on
-Linux (phase 3) and the guided setup (phase 4) work. A settings page in the
-browser is next.
+Linux (phase 3), the guided setup (phase 4) and the settings page in the browser
+(phase 5) work. Windows and macOS are next.
 
 ## How printing works
 
@@ -157,6 +157,51 @@ stopping part way loses nothing.
 At the end it offers to email you the instructions for printing (what to send,
 and the `#` words), to keep or forward to people who'll print.
 
+## The settings page
+
+```
+email-print settings
+```
+
+Opens the settings page in your browser, at `http://127.0.0.1:8631/`. The
+watcher shows it whenever it's running, so with the background service it's
+always there to bookmark. If the watcher isn't running, `email-print settings`
+shows the page from that window until you press Ctrl+C.
+
+The main settings come first, on the opening page: who can print, approved
+senders and page limits; how emails print when they don't say; and how long to
+keep old emails. The rest is a link away:
+
+- **Waiting for approval** (with a count when there are any): each request's
+  sender, subject and attachments, answered with yes, always or no, as by email.
+- **Printer**: its state and ink, a button to make it flash and beep, and
+  looking for printers to switch to another.
+- **Mailbox**: the printer's Gmail address and app password (checked with Gmail
+  before it's saved), your own address, and a button to email you the
+  instructions for printing.
+- **Background**: whether the service is running, and its latest messages.
+
+Changes apply from the next email; a new app password restarts the watcher.
+
+Kept to this computer:
+
+- It only answers on 127.0.0.1, so other computers can't reach it, and only when
+  the browser asked for that address, which stops websites that point a name of
+  their own at it.
+- It needs a key, kept in `~/.config/email-print/settings-key` (readable only by
+  your account). `email-print settings` opens the page with the key in the
+  address; the page swaps it for a cookie and drops it from the address, so the
+  plain address works in that browser afterwards.
+- Changes are only accepted from the page's own forms: each form carries a
+  token made from the key, and the browser has to say the request came from the
+  page. Other websites can't change anything, even with the cookie.
+- The page has no scripts, can't be shown inside other sites, and isn't cached.
+- Port 8631 can be changed with `port` under `[web]` in the settings file.
+
+The page works with a keyboard and screen readers, and follows the browser's text
+size and light or dark mode. Mistakes are listed at the top, each linking to its
+field.
+
 ## Using it now
 
 ```
@@ -169,6 +214,7 @@ email-print print report.pdf -s "#single #copies2"
 email-print test-page                # two-sided test sheet
 
 email-print setup                    # set everything up, step by step
+email-print settings                 # open the settings page in your browser
 email-print watch                    # watch the mailbox and print what arrives
 email-print service install          # run in the background, starting with the computer
 email-print service                  # is it running, and its latest messages
@@ -206,7 +252,10 @@ moving the program, to update the service.
   finishes the email in hand first, so nothing prints twice.
 - Only one watcher runs at a time. If `email-print watch` is already running in
   a window, the service waits and takes over once that one stops.
-- `email-print setup` restarts the service so it uses the new settings.
+- `email-print setup` restarts the service so it uses the new settings; the
+  settings page doesn't need to, except for a new app password.
+- The settings page runs inside the service, so the two take turns with the
+  program's records and the mailbox.
 - `service remove` leaves lingering on, as other programs may rely on it. To turn
   it off: `loginctl disable-linger`.
 

@@ -24,6 +24,7 @@ from . import (
 	render,
 	service,
 	watcher,
+	web,
 	webengine,
 )
 from .options import PrintOptions, help_text, parse_subject
@@ -295,6 +296,14 @@ def cmd_service(args: argparse.Namespace) -> int:
 		return 1
 
 
+def cmd_settings(args: argparse.Namespace) -> int:
+	port = config.load().web.port
+	if watcher.is_running():  # the page runs alongside it
+		web.open_in_browser(port, say)
+		return 0
+	return web.serve_here(port, say)
+
+
 def cmd_senders(args: argparse.Namespace) -> int:
 	cfg = config.load()
 	m = cfg.mail
@@ -429,6 +438,7 @@ def main(argv: list[str] | None = None) -> int:
 		help="install (or update) and start it, stop and remove it, or show how it's doing (the default)",
 	)
 	p.set_defaults(func=cmd_service)
+	sub.add_parser("settings", help="open the settings page in your browser").set_defaults(func=cmd_settings)
 	p = sub.add_parser("tidy", help="how many old emails would go to Gmail's Trash; --now moves them")
 	p.add_argument("--now", action="store_true", help="move them to Gmail's Trash now")
 	p.add_argument("--days", type=int, help="older than this many days, instead of the setting")

@@ -1,6 +1,7 @@
-"""The mailbox's app password, kept in a file only the owner's account can read.
+"""Secrets kept in files only the owner's account can read: the mailbox's app
+password, and the settings page's key.
 
-A file, not the desktop's password store, so the program can run as a
+Files, not the desktop's password store, so the program can run as a
 background service when nobody is signed in to the desktop.
 """
 
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets
 from pathlib import Path
 
 from . import config
@@ -18,7 +20,10 @@ def password_path() -> Path:
 
 
 def save_password(password: str) -> Path:
-	path = password_path()
+	return _save_private(password_path(), password)
+
+
+def _save_private(path: Path, text: str) -> Path:
 	path.parent.mkdir(parents=True, exist_ok=True)
 	with contextlib.suppress(OSError):
 		os.chmod(path.parent, 0o700)
@@ -27,7 +32,7 @@ def save_password(password: str) -> Path:
 		tmp.unlink()
 	fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
 	with os.fdopen(fd, "w", encoding="utf-8") as f:
-		f.write(password)
+		f.write(text)
 	tmp.replace(path)
 	return path
 
@@ -37,6 +42,19 @@ def load_password() -> str | None:
 		return password_path().read_text(encoding="utf-8").strip() or None
 	except FileNotFoundError:
 		return None
+
+
+def settings_key() -> str:
+	"""The key to the settings page, made the first time it's needed."""
+	path = config.config_path().parent / "settings-key"
+	try:
+		if key := path.read_text(encoding="utf-8").strip():
+			return key
+	except FileNotFoundError:
+		pass
+	key = secrets.token_urlsafe(24)
+	_save_private(path, key)
+	return key
 
 
 def clean(app_password: str) -> str:

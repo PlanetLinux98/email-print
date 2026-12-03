@@ -69,13 +69,18 @@ def log(message: str) -> None:
 
 
 class StopWhenIdle:
-	"""The SIGTERM handler: stop at once while waiting, or as soon as the work in hand
-	(an email, tidying the mailbox) is finished. A print stopped halfway would print
-	again on the next start."""
+	"""Work done one piece at a time, and stopping only between pieces.
+
+	The watcher and the settings page (approving an email) take turns. Asked to stop
+	(SIGTERM, which always reaches the main thread), it stops at once if nothing is
+	being done, or as soon as the work in hand is finished: a print stopped halfway
+	would print again on the next start.
+	"""
 
 	def __init__(self) -> None:
 		self.busy = False
 		self.asked = False
+		self._turn = threading.Lock()
 
 	def __call__(self, signum: int, frame: object) -> None:
 		self.asked = True
@@ -89,12 +94,19 @@ class StopWhenIdle:
 
 	@contextmanager
 	def uninterrupted(self) -> Iterator[None]:
-		self.busy = True
+		"""Take a turn at the work, which isn't cut short by a stop."""
 		try:
-			yield
+			with self._turn:
+				self.busy = True
+				try:
+					yield
+				finally:
+					self.busy = False
 		finally:
-			self.busy = False
-			self.check()
+			if self.asked:
+				if threading.current_thread() is threading.main_thread():
+					raise Stopping
+				signal.pthread_kill(threading.main_thread().ident or 0, signal.SIGTERM)  # the main thread stops now
 
 
 @contextmanager
@@ -221,6 +233,22 @@ def _watch(once: bool, say: Callable[[str], None], stop: StopWhenIdle) -> None:
 	cfg = config.load()
 	state = State()
 	processor = make_processor(cfg, state, say)
+	page = None
+	if not once:
+		from . import web  # here, as the page is built from the watcher's parts
+
+		page = web.start(web.Shared(stop, processor, True, say), cfg.web.port)
+	try:
+		_watch_mailbox(once, say, stop, cfg, state, processor)
+	finally:
+		if page:
+			page.shutdown()
+			page.server_close()
+
+
+def _watch_mailbox(
+	once: bool, say: Callable[[str], None], stop: StopWhenIdle, cfg: config.Config, state: State, processor: Processor
+) -> None:
 	password = credentials.load_password() or ""
 	delay = 5
 	while True:
