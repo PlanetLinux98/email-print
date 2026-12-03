@@ -8,6 +8,44 @@ Status: printing (phase 1), the mailbox (phase 2), running in the background on
 Linux (phase 3), the guided setup (phase 4, in the terminal or the browser) and
 the settings page in the browser (phase 5) work. Windows and macOS are next.
 
+## Installing
+
+For now it runs on Linux; Windows and macOS are next. You need:
+
+- a printer on the same network that takes AirPrint, Mopria or IPP Everywhere,
+  as most network printers made since about 2013 do;
+- a Gmail account for the printer, with 2-Step Verification turned on (setup
+  says how to make the app password it signs in with);
+- Python 3.11 or newer, and [pipx](https://pipx.pypa.io/) (on most Linux
+  systems, the `pipx` package).
+
+```
+pipx install email-print
+email-print setup
+```
+
+Setup goes through everything, in the browser or the terminal, and can set it
+running in the background so it starts with the computer.
+
+To upgrade (the second line restarts the background service on the new
+version, if it runs in the background):
+
+```
+pipx upgrade email-print
+email-print service install
+```
+
+To remove it completely:
+
+```
+email-print service remove
+pipx uninstall email-print
+rm -r ~/.config/email-print ~/.local/state/email-print ~/.local/share/email-print
+```
+
+The last line deletes the settings (and the saved app password), the program's
+records and the web engine. The printer's Gmail account isn't touched.
+
 ## How printing works
 
 - The program talks to the printer directly with IPP, the protocol AirPrint and
@@ -299,10 +337,19 @@ Windows and macOS will use their own service managers; for now, run
 
 ```
 python -m venv .venv
-.venv/bin/pip install -e '.[heic,test]'
+.venv/bin/pip install -e '.[test]'
 .venv/bin/pytest
 ln -s "$PWD/.venv/bin/email-print" ~/.local/bin/   # so `email-print` works in any terminal
 ```
 
 The printing tests run against CUPS's virtual printer (`ippeveprinter`) on
 localhost, which keeps every job so the tests can check exactly what was sent.
+
+On GitHub, every push runs the tests on Python 3.11 to 3.14, checks the code's
+style with ruff, and builds the package and tries installing it on its own.
+Publishing a release on GitHub, tagged with the version (`v0.1.0`), runs the tests
+again and then publishes that version to PyPI.
+
+## Licence
+
+MIT: see the LICENSE file.

@@ -24,13 +24,16 @@ import numpy as np
 import pypdfium2 as pdfium
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-try:
-	import pillow_heif
-
-	pillow_heif.register_heif_opener()
-	HEIC = True
+try:  # iPhone photos: pi-heif reads them (pillow-heif, which can also write them, works too)
+	from pi_heif import register_heif_opener
 except ImportError:
-	HEIC = False
+	try:
+		from pillow_heif import register_heif_opener
+	except ImportError:
+		register_heif_opener = None
+if register_heif_opener:
+	register_heif_opener()
+HEIC = register_heif_opener is not None
 
 PDF_TYPES = {".pdf"}
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp"} | (

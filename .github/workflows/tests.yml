@@ -1,0 +1,65 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  workflow_call: # the publishing workflow runs these first
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install ruff==0.17.6
+      - run: ruff check src tests
+      - run: ruff format --check src tests
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install CUPS's virtual printer and its raster filter, and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cups-ipp-utils cups-core-drivers fonts-dejavu-core
+      - run: pip install -e '.[test]'
+      - name: Run the tests (-rs lists any skipped, and why)
+        run: pytest -rs
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - run: pip install build twine
+      - run: python -m build
+      - run: twine check --strict dist/*
+      - name: Install the package on its own, as pipx would, and run it
+        run: |
+          python -m venv "$RUNNER_TEMP/try"
+          "$RUNNER_TEMP/try/bin/pip" install dist/*.whl
+          "$RUNNER_TEMP/try/bin/email-print" --version
+          "$RUNNER_TEMP/try/bin/email-print" --help > /dev/null
+          "$RUNNER_TEMP/try/bin/python" -c "from emailprint import render; assert render.HEIC, 'no HEIC'"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/

@@ -5,7 +5,10 @@ the design, the decisions already made, and the commands.
 
 ## Working here
 
-- Python 3.14 in `.venv`: `python -m venv .venv && .venv/bin/pip install -e '.[heic,test]'`.
+- Python 3.14 in `.venv`: `python -m venv .venv && .venv/bin/pip install -e '.[test]'`. This
+  `.venv` has pillow-heif for iPhone photos, from before pi-heif became a dependency;
+  `render.py` takes either. The package supports Python 3.11 and newer: GitHub
+  Actions tests 3.11 to 3.14, so check new standard-library features against 3.11.
 - Tests: `.venv/bin/pytest`. The printing tests use CUPS's `ippeveprinter`, run
   with `-c true` so jobs finish at once (without a command it pretends to print
   for 5 to 15 seconds a job). Started with an attributes file (`-a`) it lists URF
