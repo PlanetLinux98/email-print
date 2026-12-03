@@ -105,6 +105,30 @@ Handled emails leave the inbox and are filed under the Gmail labels Printed,
 Not printed or Waiting for approval; `#help` and `#test` emails are archived.
 Emails already in the inbox when it first starts are left alone.
 
+## Keeping the mailbox tidy
+
+So the account's storage doesn't fill up, once a day the watcher moves emails it
+has finished with to Gmail's Trash after 90 days (`keep_days` in the settings,
+asked by `email-print setup`; 0 keeps everything). Gmail empties the Trash after
+another 30 days, so anything moved by mistake can still be got back.
+
+- It tidies: emails under Printed and Not printed, emails it archived without a
+  label (`#help`, `#test`, answers to approval requests), and its replies in Sent
+  Mail.
+- It never touches: the inbox, Waiting for approval, starred emails (star one to
+  keep it), or archived emails you've given a label of your own.
+- `email-print tidy` shows how many emails are old enough, without moving
+  anything; `--days N` checks a different number of days, and `--now` moves them
+  straight away.
+
+It finds them with Gmail's own search, so it doesn't need to remember them:
+`older_than:90d -in:inbox -is:starred -label:waiting-for-approval (label:printed
+OR label:not-printed OR in:sent OR has:nouserlabels)`.
+
+Its own records stay small by themselves: it remembers the last 2,000 emails it
+handled, held emails are deleted once answered or after 7 days, and its messages
+go to the system journal, which limits its own size.
+
 ## Using it now
 
 ```
@@ -123,6 +147,7 @@ email-print service                  # is it running, and its latest messages
 email-print service remove           # stop it and remove it
 email-print senders                  # who can print; also: senders anyone|ask|approved
 email-print approve friend@example.com
+email-print tidy                     # how many old emails would go to Gmail's Trash
 email-print preview message.eml      # what an email would print, and the reply
 email-print preview message.eml --save out   # also keep the reply's preview.pdf
 email-print web-engine --install     # download the engine for formatted emails

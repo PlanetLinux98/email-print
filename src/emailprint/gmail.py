@@ -3,6 +3,7 @@
 Signs in with the address and an app password. New emails arrive straight away
 through IMAP IDLE. Handled emails leave the inbox: print jobs are filed under
 a label (Printed, Not printed, Waiting for approval), everything else is archived.
+Once they're old enough, they go to Gmail's Trash, which Gmail empties after 30 days.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import imaplib
 import re
 import smtplib
 import time
+from collections.abc import Sequence
 from email.message import EmailMessage
 from typing import Self
 
@@ -36,6 +38,23 @@ class SignInError(Exception):
 	pass
 
 
+def _search_label(name: str) -> str:
+	"""A label as Gmail's search writes it: "Not printed" is not-printed."""
+	return "label:" + re.sub(r"[^\w]+", "-", name.lower()).strip("-")
+
+
+def tidy_query(days: int, done: Sequence[str], keep: Sequence[str]) -> str:
+	"""Gmail search for emails the program has finished with, older than the given days.
+
+	That's emails under the done labels, archived emails without a label, and sent
+	replies. Never the inbox, the keep labels or starred emails; archived emails the
+	owner gave a label of their own are kept too.
+	"""
+	finished = " OR ".join([*(_search_label(n) for n in done), "in:sent", "has:nouserlabels"])
+	kept = " ".join(f"-{_search_label(n)}" for n in keep)
+	return f"older_than:{days}d -in:inbox -is:starred {kept} ({finished})".replace("  ", " ")
+
+
 class Mailbox:
 	def __init__(self, address: str, password: str, host: str = IMAP_HOST):
 		self.address = address
@@ -43,6 +62,7 @@ class Mailbox:
 		self.host = host
 		self.imap: imaplib.IMAP4_SSL | None = None
 		self.archive = "[Gmail]/All Mail"
+		self.trash = "[Gmail]/Trash"
 
 	def __enter__(self) -> Self:
 		self.imap = imaplib.IMAP4_SSL(self.host, 993, timeout=60)
@@ -92,6 +112,7 @@ class Mailbox:
 			if label not in folders:
 				self._check(self._imap.create(_quote(label)), f"Creating the {label} label")
 		self.archive = next((name for name, flags in folders.items() if "\\All" in flags), self.archive)
+		self.trash = next((name for name, flags in folders.items() if "\\Trash" in flags), self.trash)
 		self._check(self._imap.select("INBOX"), "Opening the inbox")
 
 	def inbox_position(self) -> tuple[int, int]:
@@ -139,6 +160,21 @@ class Mailbox:
 		time.sleep(min(seconds, 60))
 		self._check(imap.noop(), "NOOP")
 		return True
+
+	def tidy(self, query: str, dry_run: bool = False) -> int:
+		"""Move the emails a Gmail search finds to the Trash, then go back to the inbox. Returns how many.
+		With dry_run, only count them."""
+		try:
+			self._check(self._imap.select(_quote(self.archive), readonly=dry_run), f"Opening {self.archive}")
+			data = self._check(self._imap.uid("SEARCH", "X-GM-RAW", _quote(query)), "SEARCH")
+			uids = (data[0] or b"").split()
+			if not dry_run:
+				for i in range(0, len(uids), 200):
+					batch = b",".join(uids[i : i + 200]).decode()
+					self._check(self._imap.uid("MOVE", batch, _quote(self.trash)), "Moving emails to the Trash")
+			return len(uids)
+		finally:
+			self._check(self._imap.select("INBOX"), "Opening the inbox")
 
 
 class Outbox:

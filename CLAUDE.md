@@ -33,6 +33,9 @@ the design, the decisions already made, and the commands.
   this computer yet: `email-print watch` has been run by hand in a terminal, and
   that older copy doesn't take the one-watcher lock, so stop it before installing
   the service. The program's records are in `~/.local/state/email-print`.
+- `email-print tidy` counts the old emails the watcher would move to Gmail's Trash
+  (opening All Mail read-only); only `tidy --now` and the watcher's daily tidy
+  move anything.
 - To try an email end to end without printing or sending anything:
   `email-print preview FILE.eml --save DIR`. A made-up .eml needs an
   `Authentication-Results: mx.google.com; ... dmarc=pass header.from=...` header,

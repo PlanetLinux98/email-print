@@ -4,6 +4,9 @@ Emails already in the inbox when the program first starts are left alone, so
 the welcome emails of a new Gmail account don't print. After that, emails that
 arrive while the program is off are handled when it starts again.
 
+Once a day it moves emails it has finished with, and its replies, to Gmail's
+Trash once they're older than the days the owner chose to keep them.
+
 Only one watcher runs at a time, or an email could print twice. Asked to stop
 (SIGTERM, as the service manager sends), it finishes the email in hand first,
 for the same reason.
@@ -26,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import config, credentials, gmail, service
-from .processor import LABELS, NOT_PRINTED, Outcome, PrinterUnavailable, Processor
+from .processor import LABELS, NOT_PRINTED, PRINTED, WAITING, Outcome, PrinterUnavailable, Processor
 from .state import State
 
 try:
@@ -66,8 +69,9 @@ def log(message: str) -> None:
 
 
 class StopWhenIdle:
-	"""The SIGTERM handler: stop at once while waiting, or as soon as the email in hand is
-	finished. A print stopped halfway would print again on the next start."""
+	"""The SIGTERM handler: stop at once while waiting, or as soon as the work in hand
+	(an email, tidying the mailbox) is finished. A print stopped halfway would print
+	again on the next start."""
 
 	def __init__(self) -> None:
 		self.busy = False
@@ -84,7 +88,7 @@ class StopWhenIdle:
 			raise Stopping
 
 	@contextmanager
-	def busy_with_email(self) -> Iterator[None]:
+	def uninterrupted(self) -> Iterator[None]:
 		self.busy = True
 		try:
 			yield
@@ -139,7 +143,7 @@ def handle_new(
 	stop: StopWhenIdle | None = None,
 ) -> bool:
 	"""Handle every email that arrived since last time. Returns True if the printer couldn't be reached."""
-	one_email = stop.busy_with_email if stop else nullcontext
+	one_email = stop.uninterrupted if stop else nullcontext
 	processor.cfg = config.load()  # pick up changes made with other commands while running
 	with one_email():
 		for move in processor.expire_requests():
@@ -164,6 +168,33 @@ def handle_new(
 			state.advance(uid)
 			say(outcome.note)
 	return False
+
+
+def days_text(days: int) -> str:
+	return f"{days} day{'s' if days != 1 else ''}"
+
+
+def tidy_query(days: int) -> str:
+	return gmail.tidy_query(days, done=(PRINTED, NOT_PRINTED), keep=(WAITING,))
+
+
+def tidy_if_due(
+	box: gmail.Mailbox, days: int, state: State, say: Callable[[str], None] = log, stop: StopWhenIdle | None = None
+) -> None:
+	"""Once a day, move emails older than the days to keep them to Gmail's Trash. 0 days keeps everything."""
+	if days <= 0 or state.tidied_today():
+		return
+	with stop.uninterrupted() if stop else nullcontext():
+		try:
+			moved = box.tidy(tidy_query(days))
+		except imaplib.IMAP4.abort:
+			raise  # the connection broke: try again once it's back
+		except imaplib.IMAP4.error as e:
+			say(f"Couldn't tidy the mailbox ({e}). Will try again tomorrow.")
+		else:
+			if moved:
+				say(f"Moved {moved} email{'s' if moved != 1 else ''} older than {days_text(days)} to Gmail's Trash.")
+		state.mark_tidied()
 
 
 def run(once: bool = False, say: Callable[[str], None] = log, wait: bool = False) -> None:
@@ -202,6 +233,7 @@ def _watch(once: bool, say: Callable[[str], None], stop: StopWhenIdle) -> None:
 					retry = handle_new(box, processor, state, say, stop)
 					if once:
 						return
+					tidy_if_due(box, processor.cfg.mail.keep_days, state, say, stop)
 					box.wait(RETRY_SECONDS if retry else IDLE_SECONDS)
 		except gmail.SignInError as e:
 			stop.check()
