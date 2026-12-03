@@ -28,11 +28,12 @@ the design, the decisions already made, and the commands.
 - The printer is a Canon MAXIFY GX2020, which calls itself "Canon GX2000 series".
   It takes only 600 dpi PWG raster or URF, and JPEG.
 - The web engine for formatted emails is installed in `~/.local/share/email-print/web-engine`.
-- `email-print service install` runs the watcher as a systemd user service with
-  lingering (`email-print service` shows how it's doing). It isn't installed on
-  this computer yet: `email-print watch` has been run by hand in a terminal, and
-  that older copy doesn't take the one-watcher lock, so stop it before installing
-  the service. The program's records are in `~/.local/state/email-print`.
+- The watcher runs as the systemd user service `email-print.service`, with
+  lingering on (installed 2026-12-03). `email-print service` shows how it's doing
+  and its latest messages. It runs this checkout's `.venv`, so after changing the
+  code, restart it: `systemctl --user restart email-print`. Don't also run
+  `email-print watch` by hand: it refuses while the service holds the lock. The
+  program's records are in `~/.local/state/email-print`.
 - `email-print tidy` counts the old emails the watcher would move to Gmail's Trash
   (opening All Mail read-only); only `tidy --now` and the watcher's daily tidy
   move anything.
