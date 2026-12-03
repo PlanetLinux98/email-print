@@ -57,6 +57,15 @@ in this order:
    the pending publisher added first (project email-print, owner PlanetLinux98,
    repository email-print, workflow publish.yml, environment pypi). The name
    stays email-print: "ePrint" is HP's trademark, so not in the name.
+   Found when publishing (2026-12-03), and not fixed yet: Ubuntu 23.10 and newer
+   (and GitHub's Ubuntu machines) block the user namespaces Chrome's sandbox
+   needs, for programs without an AppArmor profile
+   (`kernel.apparmor_restrict_unprivileged_userns = 1`). The downloaded web
+   engine then crashes ("No usable sandbox!"), so formatted emails print as plain
+   text, with Chrome's FATAL line in the watcher's log. `tests.yml` lifts the
+   restriction so the engine tests run. The fix to make: setup notices it and
+   offers an AppArmor profile for the engine (with sudo, showing the command
+   first, as for LibreOffice), rather than turning Chrome's sandbox off.
 4. Windows and macOS: their own service managers (Task Scheduler or a Windows
    service; launchd), behind `background.manager()`. The watcher's one-at-a-time
    lock uses `fcntl`, so Windows needs its own lock too. Setup's LibreOffice

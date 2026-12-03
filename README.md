@@ -27,6 +27,10 @@ email-print setup
 Setup goes through everything, in the browser or the terminal, and can set it
 running in the background so it starts with the computer.
 
+Known problem: on Ubuntu 23.10 and newer, formatted emails print as plain text
+for now. Ubuntu stops the web engine from starting its sandbox unless it has an
+AppArmor profile, which setup doesn't add yet.
+
 To upgrade (the second line restarts the background service on the new
 version, if it runs in the background):
 
