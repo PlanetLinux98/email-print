@@ -7,6 +7,7 @@ Options are words starting with #, in any case, anywhere in the subject:
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 COLOR = "color"
@@ -72,7 +73,7 @@ class PrintOptions:
 		parts = [
 			"colour" if self.color == COLOR else "greyscale",
 			"double-sided" if self.sides == DOUBLE and not self.photo else "one-sided",
-			f"{self.quality} quality",
+			"high quality" if self.photo else f"{self.quality} quality",
 		]
 		if self.photo:
 			parts.append("photo paper")
@@ -205,35 +206,92 @@ def parse_subject(subject: str, defaults: PrintOptions | None = None) -> ParsedS
 	return ParsedSubject(options=opts, subject=clean, unknown=unknown, problems=problems)
 
 
-HELP_TEXT = """\
-Add any of these words to the subject line to change how your email prints.
-Upper or lower case both work, and they can go anywhere in the subject.
+# The #help reply, in sections. Each entry is (key, words, what it does). The key
+# names an option some printers can't do; None means every printer can.
+_HELP: tuple[tuple[str, tuple[tuple[str | None, str, str], ...]], ...] = (
+	(
+		"Colour",
+		(
+			("colour", "#colour or #color", "print in colour"),
+			(None, "#bw, #grey or #mono", "print in greyscale"),
+		),
+	),
+	(
+		"Sides",
+		(
+			("double", "#double or #duplex", "print on both sides of the paper"),
+			(None, "#single", "print on one side"),
+		),
+	),
+	(
+		"Quality",
+		(
+			("draft", "#draft", "faster, uses less ink"),
+			(None, "#normal", "normal quality"),
+			("high", "#high or #best", "best quality"),
+			("photo", "#photo", "photo paper, best quality, one-sided"),
+		),
+	),
+	(
+		"Copies and pages",
+		(
+			(None, "#copies2", "print 2 copies (also #copies 2 or #2copies)"),
+			(None, "#pages1-3", "print only pages 1 to 3"),
+			(None, "#pages1,3,5-7", "any mix of pages and ranges"),
+			(None, "#pages5-", "page 5 to the end"),
+		),
+	),
+	(
+		"The email itself",
+		(
+			(None, "#body", "also print the message when there are attachments"),
+			(None, "#latest", "leave out earlier messages quoted in a reply"),
+		),
+	),
+	(
+		"Other",
+		(
+			(None, "#test", "don't print; reply with what would print"),
+			(None, "#help", "reply with this list"),
+		),
+	),
+)
 
-Colour
-  #colour or #color    print in colour
-  #bw, #grey or #mono  print in greyscale
 
-Sides
-  #double or #duplex   print on both sides of the paper
-  #single              print on one side
+def help_text(
+	printer: str | None = None,
+	defaults: str | None = None,
+	unsupported: Mapping[str, str] | None = None,
+) -> str:
+	"""The #help reply.
 
-Quality
-  #draft               faster, uses less ink
-  #normal              normal quality
-  #high or #best       best quality
-  #photo               photo paper, best quality, one-sided
-
-Copies and pages
-  #copies2             print 2 copies (also #copies 2 or #2copies)
-  #pages1-3            print only pages 1 to 3
-  #pages1,3,5-7        any mix of pages and ranges
-  #pages5-             page 5 to the end
-
-The email itself
-  #body                also print the message when there are attachments
-  #latest              leave out earlier messages quoted in a reply
-
-Other
-  #test                don't print; reply with what would print
-  #help                reply with this list
-"""
+	Options the printer can do come first, by section. Options it can't do are
+	listed last, under their own heading, with what printing does instead.
+	`unsupported` maps option keys ("colour", "double", "draft", "high", "photo")
+	to that explanation.
+	"""
+	unsupported = unsupported or {}
+	lines = []
+	if printer:
+		lines.append(f"Emails sent here print on {printer}.")
+	lines.append(
+		"Add any of these words to the subject line to change how your email prints. "
+		"Upper or lower case both work, and they can go anywhere in the subject."
+	)
+	if defaults:
+		lines.append(f"With no words added, emails print like this: {defaults}.")
+	for section, entries in _HELP:
+		shown = [f"{words}: {what}" for key, words, what in entries if key not in unsupported]
+		if shown:
+			lines += ["", section, *shown]
+	missing = [
+		f"{words}: {unsupported[key]}" for _, entries in _HELP for key, words, _ in entries if key in unsupported
+	]
+	if missing:
+		lines += [
+			"",
+			f"Not supported on {printer or 'this printer'}",
+			"These words won't stop an email printing. This is what happens instead:",
+			*missing,
+		]
+	return "\n".join(lines) + "\n"

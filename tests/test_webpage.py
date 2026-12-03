@@ -1,0 +1,134 @@
+"""Formatted (HTML) emails: rebuilt safely before the web engine sees them."""
+
+import io
+import re
+
+import pytest
+from PIL import Image
+
+from emailprint import render, webpage
+from emailprint.render import LETTER
+
+
+def png(w: int = 4, h: int = 4) -> bytes:
+	buf = io.BytesIO()
+	Image.new("RGB", (w, h), (0, 128, 0)).save(buf, "PNG")
+	return buf.getvalue()
+
+
+def no_fetch(urls):
+	return {}
+
+
+def build(html: str, **kw) -> str:
+	return webpage.build_document(html, LETTER, fetch=kw.pop("fetch", no_fetch), **kw)
+
+
+def test_scripts_frames_and_forms_are_removed():
+	doc = build(
+		'<p onclick="steal()">Hi <b>there</b></p><script>alert(1)</script>'
+		'<iframe src="file:///etc/passwd">inside</iframe><object data="x.swf">obj</object>'
+		'<form action="https://evil.example"><input name="q"></form><noscript>ns</noscript>'
+		"<svg><image href='file:///home/x.jpg'/></svg><p>after</p>"
+	)
+	body = doc.split("<body>", 1)[1]
+	assert "<p>Hi <b>there</b></p>" in body
+	assert "<p>after</p>" in body
+	for word in (
+		"script",
+		"alert",
+		"iframe",
+		"passwd",
+		"inside",
+		"object",
+		"form",
+		"evil",
+		"noscript",
+		"svg",
+		"onclick",
+	):
+		assert word not in body, word
+
+
+def test_pictures_become_part_of_the_page():
+	inline = {"logo@x": ("image/png", png())}
+	remote = {"https://cdn.example.com/a.png": ("image/png", png(8, 8))}
+	doc = build(
+		'<img src="cid:logo@x" alt="Logo"><img src="https://cdn.example.com/a.png">'
+		'<img src="file:///home/me/secret.jpg"><img src="http://10.0.0.142/status.png"><img src="cid:missing">',
+		inline=inline,
+		fetch=lambda urls: {u: remote[u] for u in urls if u in remote},
+	)
+	srcs = re.findall(r'src="([^"]*)"', doc)
+	assert len(srcs) == 2 and all(s.startswith("data:image/png;base64,") for s in srcs)
+	assert "file:" not in doc and "10.0.0.142" not in doc and 'alt="Logo"' in doc
+
+
+def test_styles_keep_formatting_but_load_nothing():
+	doc = build(
+		"<style>@import url(https://evil.example/x.css); p { color: red; background: url('file:///etc/x.png') }"
+		" td { background-image: image-set('https://x' 1x) } .a { b\\61ckground: u\\72l(https://x) }</style>"
+		'<p style="color: blue; background:url(http://192.168.1.1/x.png)">x</p><table background="https://x/bg.png">'
+	)
+	assert "color: red" in doc and "color: blue" in doc
+	for word in ("@import", "evil", "file:", "192.168", "https://x", "background=", "\\"):
+		assert word not in doc.split("</style>", 1)[1] if word == "background=" else word not in doc, word
+
+
+def test_header_is_escaped():
+	doc = build("<p>Body</p>", header=[("From", "Sam <sam@example.com>"), ("Subject", "<b>Hi</b>")])
+	assert "Sam &lt;sam@example.com&gt;" in doc and "&lt;b&gt;Hi&lt;/b&gt;" in doc
+
+
+def test_page_size_follows_the_paper():
+	assert "size: 215.9mm 279.4mm" in build("<p>x</p>")
+
+
+def test_only_public_addresses_are_fetched():
+	for host in ("127.0.0.1", "localhost", "10.0.0.142", "192.168.1.1", "169.254.1.1", "[::1]", "0.0.0.0"):
+		assert webpage.public_address(host.strip("[]"), 80) is None, host
+	assert webpage.fetch_image("file:///etc/passwd") is None
+	assert webpage.fetch_image("http://127.0.0.1:631/") is None
+	assert webpage.fetch_image("http://10.0.0.142/") is None
+
+
+def test_fetch_limits(monkeypatch):
+	monkeypatch.setattr(webpage, "MAX_IMAGES", 3)
+	seen = []
+
+	def fake(url):
+		seen.append(url)
+		return ("image/png", png())
+
+	found = webpage.fetch_images([f"https://x.example/{i}.png" for i in range(5)] + ["ftp://x/y.png"], fake)
+	assert len(found) == 3 and len(seen) == 3
+
+
+needs_engine = pytest.mark.skipif(not render.find_browser(), reason="needs the web engine")
+
+
+@needs_engine
+def test_real_layout(tmp_path):
+	doc = build("<h1>Boarding pass</h1><p>Seat 12A</p>", header=[("Subject", "Trip")])
+	pdf = webpage.to_pdf(doc, tmp_path / "out.pdf")
+	page = render.PdfDocument(pdf)
+	assert len(page) == 1
+	w, h = page.pdf[0].get_size()
+	assert (round(w), round(h)) == (612, 792)
+	text = page.pdf[0].get_textpage().get_text_range()
+	assert "Boarding pass" in text and "Seat 12A" in text and "Subject: Trip" in text
+
+
+@needs_engine
+def test_engine_cannot_reach_the_network_or_files(tmp_path):
+	# Even if something slipped past the rebuild, the engine itself has no network or file access.
+	secret = tmp_path / "secret.txt"
+	secret.write_text("TOP SECRET")
+	raw = f'<p>start</p><iframe src="{secret.as_uri()}"></iframe><img src="https://www.google.com/favicon.ico">'
+	page = tmp_path / "raw.html"
+	page.write_text(raw)
+	out = tmp_path / "raw.pdf"
+	render.html_to_pdf(page, out, offline=True)
+	text = render.PdfDocument(out).pdf[0].get_textpage().get_text_range()
+	assert "start" in text
+	assert "TOP SECRET" not in text

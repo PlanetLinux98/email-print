@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 import tempfile
 from pathlib import Path
 
-from . import config, discovery, ipp, jobs, render
-from .options import HELP_TEXT, PrintOptions, parse_subject
+from . import config, credentials, discovery, gmail, ipp, jobs, processor, render, service, watcher, webengine
+from .options import PrintOptions, help_text, parse_subject
 from .printer import Printer
+from .state import State
 
 
 def say(msg: str) -> None:
@@ -17,26 +19,10 @@ def say(msg: str) -> None:
 
 
 def connect(cfg: config.Config, override: str | None = None) -> Printer:
-	"""Use the saved printer, finding it again on the network if its address changed."""
-	if override:
-		return Printer(override)
-	p = cfg.printer
-	if not (p.uri or p.name or p.uuid):
-		raise SystemExit("No printer chosen yet. Run: email-print printers, then: email-print use NAME")
-	if p.uri:
-		try:
-			printer = Printer(p.uri)
-			printer.caps  # noqa: B018 - checks it answers
-			return printer
-		except ipp.IPPError:
-			say(f"The printer didn't answer at {p.uri}; looking for it on the network...")
-	found = discovery.resolve(p.name, p.uuid)
-	if not found:
-		raise SystemExit(f"Couldn't find {p.name or 'the printer'} on the network. Is it switched on?")
-	p.uri = found.uri
-	config.save(cfg)
-	say(f"Found it at {found.uri}")
-	return Printer(found.uri)
+	try:
+		return service.connect(cfg, override, say)
+	except service.PrinterNotFound as e:
+		raise SystemExit(str(e)) from None
 
 
 def cmd_printers(args: argparse.Namespace) -> int:
@@ -151,6 +137,15 @@ def _run_print(
 	return 1 if failures else 0
 
 
+def cmd_help_text(args: argparse.Namespace) -> int:
+	if args.generic:
+		say(help_text())
+		return 0
+	cfg = config.load()
+	say(connect(cfg, args.printer).help_text(cfg.print_options()))
+	return 0
+
+
 def cmd_print(args: argparse.Namespace) -> int:
 	cfg = config.load()
 	parsed = parse_subject(args.subject or "", cfg.print_options())
@@ -196,6 +191,175 @@ def cmd_test_page(args: argparse.Namespace) -> int:
 	return 1
 
 
+# The mailbox -------------------------------------------------------------
+
+WHO = {
+	"anyone": "anyone",
+	"ask": "approved senders; you're asked about anyone else",
+	"approved": "approved senders only",
+}
+
+
+def _ask(prompt: str, current: str = "") -> str:
+	answer = input(f"{prompt}{f' [{current}]' if current else ''}: ").strip()
+	return answer or current
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+	cfg = config.load()
+	m = cfg.mail
+	say("Setting up the printer's mailbox. To keep a value shown in brackets, press Enter.")
+	say("")
+	while True:
+		address = _ask("The printer's Gmail address", m.address).lower()
+		if "@" in address:
+			break
+		say("That doesn't look like an email address.")
+	saved = credentials.load_password() if address == m.address.lower() else None
+	password = ""
+	for _ in range(3):
+		hint = "press Enter to keep the saved one" if saved else "typing is hidden"
+		password = credentials.clean(getpass.getpass(f"App password ({hint}): ")) or (saved or "")
+		if not password:
+			say("The app password is needed. It's 16 letters, from your Google Account's App passwords page.")
+			continue
+		say("Checking with Gmail...")
+		try:
+			gmail.check_sign_in(address, password)
+		except gmail.SignInError as e:
+			say(str(e))
+			password = ""
+			continue
+		except OSError as e:
+			say(f"Couldn't reach Gmail: {e}")
+			return 1
+		say("Gmail accepted it.")
+		break
+	if not password:
+		return 1
+
+	say("")
+	say("Your own email address gets approval requests, and a copy when someone not on your list prints.")
+	while True:
+		owner = _ask("Your own email address (or type none)", m.owner).lower()
+		if owner == "none":
+			owner = ""
+		if not owner or ("@" in owner and owner != address):
+			break
+		say("That needs to be a different email address from the printer's.")
+
+	say("")
+	say("Who can print by emailing the printer?")
+	say("1. anyone")
+	say("2. approved senders, and you're asked about anyone else")
+	say("3. approved senders only")
+	modes = {"1": "anyone", "2": "ask", "3": "approved"}
+	current = next(k for k, v in modes.items() if v == m.who_can_print)
+	while (choice := _ask("Choose 1, 2 or 3", current)) not in modes:
+		say("Please type 1, 2 or 3.")
+	mode = modes[choice]
+	if mode == "ask" and not owner:
+		say("Asking needs your own address, so it's set to approved senders only for now.")
+		mode = "approved"
+
+	m.address, m.owner, m.who_can_print = address, owner, mode
+	config.save(cfg)
+	credentials.save_password(password)
+	say("")
+	say(f"Saved. Email sent to {address} will print on {cfg.printer.name or 'the printer'}.")
+	say(f"Who can print: {WHO[mode]}.")
+	say("To start watching the mailbox, run: email-print watch")
+	return 0
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+	watcher.run(once=args.once)
+	return 0
+
+
+def cmd_senders(args: argparse.Namespace) -> int:
+	cfg = config.load()
+	m = cfg.mail
+	if args.mode:
+		if args.mode == "ask" and not m.owner:
+			raise SystemExit("Asking first needs your own email address. Run: email-print setup")
+		m.who_can_print = args.mode
+		config.save(cfg)
+	say(f"Who can print: {WHO[m.who_can_print]}")
+	say(f"Your address (owner): {m.owner or 'not set'}")
+	say("Approved senders: " + (", ".join(m.approved) if m.approved else "none"))
+	limits = []
+	if m.pages_per_email:
+		limits.append(f"{m.pages_per_email} pages per email")
+	if m.pages_per_day:
+		limits.append(f"{m.pages_per_day} pages a day")
+	say("Page limits: " + (", ".join(limits) + " (not for you)" if limits else "none"))
+	return 0
+
+
+def cmd_approve(args: argparse.Namespace) -> int:
+	cfg = config.load()
+	m = cfg.mail
+	for address in (a.lower() for a in args.addresses):
+		if "@" not in address:
+			say(f"Skipped {address}: not an email address")
+		elif args.remove:
+			before = len(m.approved)
+			m.approved = [a for a in m.approved if a.lower() != address]
+			say(f"Removed {address}" if len(m.approved) < before else f"{address} wasn't on the list")
+		elif m.is_approved(address):
+			say(f"{address} is already approved")
+		else:
+			m.approved.append(address)
+			say(f"Approved {address}")
+	config.save(cfg)
+	return 0
+
+
+def cmd_preview(args: argparse.Namespace) -> int:
+	"""Run a saved email (.eml) through everything except printing and sending, and show the result."""
+	cfg = config.load()
+	msg = processor.parse(Path(args.file).read_bytes())
+	subject = str(msg.get("Subject", ""))
+	del msg["Subject"]
+	msg["Subject"] = f"{subject} #test"
+	sent: list = []
+	with tempfile.TemporaryDirectory() as tmp:
+		proc = processor.Processor(cfg, State(Path(tmp)), lambda: connect(cfg, args.printer), sent.append, say)
+		outcome = proc.handle(msg.as_bytes())
+	say(f"{outcome.note} (it would be filed under: {outcome.folder})")
+	for reply in sent:
+		say("")
+		say(f"Reply to {reply['To']}, subject: {reply['Subject']}")
+		say(reply.get_content().rstrip())
+	return 0
+
+
+def cmd_web_engine(args: argparse.Namespace) -> int:
+	if args.remove:
+		say("Removed the web engine." if webengine.remove() else "The web engine isn't installed.")
+		return 0
+	if args.install:
+		try:
+			path = webengine.install(say)
+		except (webengine.EngineError, OSError) as e:
+			say(f"Couldn't install the web engine: {e}")
+			return 1
+		say(f"Installed: {path}")
+		say("Formatted emails will now print as they look on screen.")
+		return 0
+	version = webengine.installed_version()
+	other = render.find_browser(config.load().tools.browser or None)
+	if version:
+		say(f"The web engine is installed (version {version}). Formatted emails print as they look on screen.")
+	elif other:
+		say(f"Using {other} to lay out formatted emails.")
+	else:
+		say("No web engine: formatted emails print as plain text, and web page attachments can't print.")
+		say("To install it (a download of about 130 MB): email-print web-engine --install")
+	return 0
+
+
 def main(argv: list[str] | None = None) -> int:
 	ap = argparse.ArgumentParser(prog="email-print", description="Print by email to printers that lack it.")
 	ap.add_argument("--printer", help="printer address (ipp:// or ipps://) instead of the saved one")
@@ -216,9 +380,29 @@ def main(argv: list[str] | None = None) -> int:
 	p.add_argument("subject")
 	p.set_defaults(func=cmd_options)
 
-	sub.add_parser("help-text", help="show the list of subject-line options").set_defaults(
-		func=lambda a: say(HELP_TEXT) or 0
-	)
+	p = sub.add_parser("help-text", help="show the #help reply for the saved printer")
+	p.add_argument("--generic", action="store_true", help="the list for any printer, without asking the printer")
+	p.set_defaults(func=cmd_help_text)
+
+	sub.add_parser("setup", help="sign in to the printer's Gmail and choose who can print").set_defaults(func=cmd_setup)
+	p = sub.add_parser("watch", help="watch the mailbox and print what arrives")
+	p.add_argument("--once", action="store_true", help="handle what's waiting, then stop")
+	p.set_defaults(func=cmd_watch)
+	p = sub.add_parser("senders", help="show or change who can print")
+	p.add_argument("mode", nargs="?", choices=["anyone", "ask", "approved"])
+	p.set_defaults(func=cmd_senders)
+	p = sub.add_parser("approve", help="let these addresses print")
+	p.add_argument("addresses", nargs="+")
+	p.add_argument("--remove", action="store_true", help="take them off the approved list instead")
+	p.set_defaults(func=cmd_approve)
+	p = sub.add_parser("web-engine", help="the optional web engine for printing formatted emails")
+	group = p.add_mutually_exclusive_group()
+	group.add_argument("--install", action="store_true", help="download and install it, or update it")
+	group.add_argument("--remove", action="store_true", help="remove it")
+	p.set_defaults(func=cmd_web_engine)
+	p = sub.add_parser("preview", help="show what a saved email (.eml) would print and the reply it would get")
+	p.add_argument("file")
+	p.set_defaults(func=cmd_preview)
 
 	for name, func, helptext in (
 		("print", cmd_print, "print files"),

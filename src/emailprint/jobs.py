@@ -3,11 +3,12 @@ command line and (later) the mailbox watcher."""
 
 from __future__ import annotations
 
+import io
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import render
-from .options import MONO, PrintOptions
+from .options import COLOR, MONO, PrintOptions
 from .printer import JobResult, PageSource, Printer, ProgressFn, _quiet
 from .render import RenderError
 
@@ -87,8 +88,10 @@ def prepare(
 	elif kind == "text":
 		source = render.TextDocument(render.read_text(path), media, dpi)
 	elif kind == "html":
+		from . import webpage
+
 		out = workdir / (path.stem + ".pdf")
-		render.html_to_pdf(path, out, browser)
+		webpage.html_file_to_pdf(path, out, media, browser)
 		source = render.PdfDocument(out)
 	elif kind == "office":
 		source = render.PdfDocument(render.office_to_pdf(path, workdir, office))
@@ -120,3 +123,37 @@ def print_item(
 	if item.is_photo:
 		return printer.print_jpeg(item.jpeg, opts, job_name, progress, wait)  # type: ignore[arg-type]
 	return printer.print_pages(item.source, item.indexes, opts, job_name, progress, wait)  # type: ignore[arg-type]
+
+
+def preview_pdf(
+	items: list[PrintItem], printer: Printer, opts: PrintOptions, max_pages: int = 10, dpi: int = 200
+) -> tuple[bytes, int, int]:
+	"""A PDF of the pages as they'd print (one copy): (pdf, pages shown, pages in total)."""
+	from PIL import Image, ImageOps
+
+	media = printer.caps.media
+	channels = 3 if printer.effective(opts).color == COLOR else 1
+	size = media.size_px(dpi)
+	left, top, right, bottom = media.printable_px(dpi)
+	total = sum(1 if i.is_photo else len(i.indexes) for i in items)
+	pages: list[Image.Image] = []
+	for item in items:
+		if len(pages) >= max_pages:
+			break
+		if item.is_photo:
+			with Image.open(io.BytesIO(item.jpeg)) as photo:  # type: ignore[arg-type]
+				fitted = ImageOps.contain(photo.convert("RGB"), (right - left, bottom - top))
+			page = Image.new("RGB", size, "white")
+			page.paste(fitted, (left + (right - left - fitted.width) // 2, top + (bottom - top - fitted.height) // 2))
+			pages.append(page)
+			continue
+		# PDFs can be drawn at the preview size; text is laid out for the printer's resolution.
+		pdf = isinstance(item.source, render.PdfDocument)
+		at = dpi if pdf else printer.caps.raster_dpi
+		for index in item.indexes[: max_pages - len(pages)]:
+			arr = item.source.render(index, media, at, channels)  # type: ignore[union-attr]
+			img = Image.fromarray(arr[:, :, 0] if arr.shape[2] == 1 else arr)
+			pages.append(img if img.size == size else img.resize(size, Image.Resampling.LANCZOS))
+	buf = io.BytesIO()
+	pages[0].save(buf, "PDF", save_all=True, append_images=pages[1:], resolution=dpi, quality=85)
+	return buf.getvalue(), len(pages), total

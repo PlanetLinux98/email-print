@@ -10,14 +10,14 @@ from __future__ import annotations
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
 
 from . import ipp, pwg
-from .options import COLOR, SINGLE, PrintOptions
+from .options import COLOR, DOUBLE, MONO, SINGLE, PrintOptions, help_text
 from .render import LETTER, Media
 
 PWG_RASTER = "image/pwg-raster"
@@ -288,6 +288,37 @@ class Printer:
 		if opts.photo or opts.sides not in self.caps.sides:
 			return SINGLE
 		return opts.sides
+
+	def effective(self, opts: PrintOptions) -> PrintOptions:
+		"""The options as this printer will really print them, for confirmations and #help."""
+		return replace(
+			opts,
+			color=COLOR if self._color_mode(opts) == "color" else MONO,
+			sides=self._sides(opts),
+			quality={3: "draft", 4: "normal", 5: "high"}[self._quality(opts)],
+			photo=opts.photo and self.caps.photo_media_type is not None,
+		)
+
+	def unsupported_options(self) -> dict[str, str]:
+		"""Subject options this printer can't do, each with what printing does instead."""
+		caps = self.caps
+		out: dict[str, str] = {}
+		if "color" not in caps.color_modes:
+			out["colour"] = "prints in greyscale, as this printer has no colour"
+		if DOUBLE not in caps.sides:
+			out["double"] = "prints on one side, as this printer can't print on both"
+		if 3 not in caps.qualities:
+			out["draft"] = "prints at normal quality"
+		if 5 not in caps.qualities:
+			out["high"] = "prints at normal quality"
+		if caps.photo_media_type is None:
+			quality = "best" if 5 in caps.qualities else "normal"
+			out["photo"] = f"this printer has no photo paper setting, so it prints one-sided at {quality} quality"
+		return out
+
+	def help_text(self, defaults: PrintOptions) -> str:
+		"""The #help reply for this printer."""
+		return help_text(self.caps.name, self.effective(defaults).describe(), self.unsupported_options())
 
 	def job_attributes(self, opts: PrintOptions, document_format: str) -> dict[str, Any]:
 		attrs: dict[str, Any] = {

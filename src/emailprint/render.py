@@ -235,6 +235,11 @@ _BROWSERS = {
 
 
 def find_browser(configured: str | None = None) -> str | None:
+	if not configured:
+		from . import webengine
+
+		if installed := webengine.installed_path():
+			return installed
 	candidates = [configured] if configured else _BROWSERS.get(platform.system(), [])
 	for c in candidates:
 		c = os.path.expandvars(c)
@@ -268,7 +273,9 @@ def run_with_timeout(cmd: list[str], timeout: float) -> int:
 		raise
 
 
-def html_to_pdf(html_path: Path, out_pdf: Path, browser: str | None = None, allow_scripts: bool = False) -> None:
+def html_to_pdf(
+	html_path: Path, out_pdf: Path, browser: str | None = None, allow_scripts: bool = False, offline: bool = False
+) -> None:
 	exe = find_browser(browser)
 	if not exe:
 		raise RenderError("no web engine is available to lay out the page")
@@ -291,6 +298,16 @@ def html_to_pdf(html_path: Path, out_pdf: Path, browser: str | None = None, allo
 		]
 		if not allow_scripts:
 			cmd.append("--blink-settings=scriptEnabled=false")
+		if offline:
+			# Everything the page needs is already inside it; nothing may be fetched.
+			cmd += [
+				"--proxy-server=http://127.0.0.1:9",
+				"--proxy-bypass-list=<-loopback>",
+				"--host-resolver-rules=MAP * ~NOTFOUND",
+				"--disable-background-networking",
+				"--disable-component-update",
+				"--no-pings",
+			]
 		cmd.append(html_path.resolve().as_uri())
 		try:
 			run_with_timeout(cmd, 90)
