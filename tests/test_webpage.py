@@ -119,16 +119,50 @@ def test_real_layout(tmp_path):
 	assert "Boarding pass" in text and "Seat 12A" in text and "Subject: Trip" in text
 
 
+def test_page_forbids_scripts_frames_and_loading():
+	head = build("<p>x</p>").split("</head>", 1)[0]
+	assert "Content-Security-Policy" in head and "default-src 'none'" in head and "img-src data:" in head
+
+
 @needs_engine
-def test_engine_cannot_reach_the_network_or_files(tmp_path):
-	# Even if something slipped past the rebuild, the engine itself has no network or file access.
+def test_page_policy_stops_what_slips_past_the_rebuild(tmp_path):
 	secret = tmp_path / "secret.txt"
 	secret.write_text("TOP SECRET")
-	raw = f'<p>start</p><iframe src="{secret.as_uri()}"></iframe><img src="https://www.google.com/favicon.ico">'
-	page = tmp_path / "raw.html"
-	page.write_text(raw)
-	out = tmp_path / "raw.pdf"
-	render.html_to_pdf(page, out, offline=True)
-	text = render.PdfDocument(out).pdf[0].get_textpage().get_text_range()
-	assert "start" in text
-	assert "TOP SECRET" not in text
+	slipped = (
+		f'<iframe src="{secret.as_uri()}"></iframe><object data="{secret.as_uri()}"></object>'
+		"<script>document.write('SCRIPT RAN')</script><p>end</p>"
+	)
+	doc = build("<p>start</p>").replace("</body>", slipped + "</body>")
+	text = render.PdfDocument(webpage.to_pdf(doc, tmp_path / "out.pdf")).pdf[0].get_textpage().get_text_range()
+	assert "start" in text and "end" in text
+	assert "TOP SECRET" not in text and "SCRIPT RAN" not in text
+
+
+@needs_engine
+def test_engine_has_no_network(tmp_path):
+	# Even a page with no policy at all can't fetch anything, not even from this computer.
+	import http.server
+	import threading
+
+	requests = []
+
+	class Handler(http.server.BaseHTTPRequestHandler):
+		def do_GET(self):
+			requests.append(self.path)
+			self.send_response(404)
+			self.end_headers()
+
+		def log_message(self, *args):
+			pass
+
+	server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+	threading.Thread(target=server.serve_forever, daemon=True).start()
+	try:
+		url = f"http://127.0.0.1:{server.server_port}"
+		page = tmp_path / "raw.html"
+		page.write_text(f'<p>start</p><img src="{url}/a.png"><iframe src="{url}/frame"></iframe>')
+		render.html_to_pdf(page, tmp_path / "raw.pdf", offline=True)
+	finally:
+		server.shutdown()
+	assert (tmp_path / "raw.pdf").stat().st_size > 0
+	assert requests == []

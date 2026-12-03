@@ -273,9 +273,12 @@ def run_with_timeout(cmd: list[str], timeout: float) -> int:
 		raise
 
 
-def html_to_pdf(
-	html_path: Path, out_pdf: Path, browser: str | None = None, allow_scripts: bool = False, offline: bool = False
-) -> None:
+def html_to_pdf(html_path: Path, out_pdf: Path, browser: str | None = None, offline: bool = False) -> None:
+	"""Lay out a page and save it as a PDF.
+
+	Scripts can't be switched off here (headless Chrome then writes no PDF), so pages
+	must forbid them themselves; webpage.build_document does that for every email.
+	"""
 	exe = find_browser(browser)
 	if not exe:
 		raise RenderError("no web engine is available to lay out the page")
@@ -296,8 +299,6 @@ def html_to_pdf(
 			"--print-to-pdf-no-header",
 			f"--print-to-pdf={out_pdf}",
 		]
-		if not allow_scripts:
-			cmd.append("--blink-settings=scriptEnabled=false")
 		if offline:
 			# Everything the page needs is already inside it; nothing may be fetched.
 			cmd += [
