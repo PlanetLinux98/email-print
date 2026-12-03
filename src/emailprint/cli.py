@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import imaplib
+import os
 import platform
 import sys
 import tempfile
@@ -470,6 +471,9 @@ def main(argv: list[str] | None = None) -> int:
 		return 2
 	except KeyboardInterrupt:
 		return 130
+	except BrokenPipeError:  # output piped to a program that stopped reading, such as head
+		os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+		return 141
 
 
 if __name__ == "__main__":
