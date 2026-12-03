@@ -383,12 +383,14 @@ def html_to_pdf(html_path: Path, out_pdf: Path, browser: str | None = None, offl
 
 
 def last_lines(log: Path, count: int = 8) -> str:
-	"""The last few lines a program wrote, for saying why it failed."""
+	"""The last few lines a program wrote, for saying why it failed: Chrome's FATAL
+	lines if there are any (it then prints a crash dump), else its ERROR lines."""
 	try:
 		lines = [line for line in log.read_text(errors="replace").splitlines() if line.strip()]
 	except OSError:
 		return ""
-	return "\n".join(line[:300] for line in lines[-count:])
+	chosen = [x for x in lines if ":FATAL:" in x] or [x for x in lines if ":ERROR:" in x] or lines
+	return "\n".join(line[:300] for line in chosen[-count:])
 
 
 # --- Plain text, drawn directly so no browser is needed --------------------

@@ -38,9 +38,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cups-ipp-utils cups fonts-dejavu-core
-      - name: What the web engine tests will meet
+      - name: Let Chrome's sandbox start (Ubuntu blocks it for programs without an AppArmor profile)
         run: |
-          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           which google-chrome chromium chrome-headless-shell || true
       - run: pip install -e '.[test]'
       - name: Run the tests (-rs lists any skipped, and why)
