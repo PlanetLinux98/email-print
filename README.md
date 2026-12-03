@@ -4,8 +4,9 @@ Email-to-print for printers that don't have it, like HP's ePrint. A computer
 that's always on watches a mailbox and prints what arrives, straight to the
 printer over the network.
 
-Status: printing (phase 1), the mailbox (phase 2) and running in the background
-on Linux (phase 3) work. A guided installer is next.
+Status: printing (phase 1), the mailbox (phase 2), running in the background on
+Linux (phase 3) and the guided setup (phase 4) work. A settings page in the
+browser is next.
 
 ## How printing works
 
@@ -129,6 +130,33 @@ Its own records stay small by themselves: it remembers the last 2,000 emails it
 handled, held emails are deleted once answered or after 7 days, and its messages
 go to the system journal, which limits its own size.
 
+## Setting it up
+
+```
+email-print setup
+```
+
+One walk-through, step by step. Run it again any time to change something:
+pressing Enter keeps each answer, and each step is saved as it's finished, so
+stopping part way loses nothing.
+
+1. **The printer**: finds printers on the network, shows the chosen one's state
+   and ink, and offers to make it flash and beep so you know it's the right one.
+   If none is found, you can look again or type its address.
+2. **How emails print** when they don't say: colour or greyscale, one or both
+   sides, and quality.
+3. **The printer's mailbox**: its Gmail address and an app password (with where
+   to make one), checked with Gmail.
+4. **Who can print**, your own address, and how long to keep emails.
+5. **Optional extras**: offers to download the web engine (for formatted emails)
+   and to install LibreOffice (for Word, Excel and PowerPoint files) with this
+   computer's package manager, which asks for the administrator password.
+6. **Running in the background**: offers to install the service, or restarts it
+   so it uses the new settings.
+
+At the end it offers to email you the instructions for printing (what to send,
+and the `#` words), to keep or forward to people who'll print.
+
 ## Using it now
 
 ```
@@ -140,7 +168,7 @@ email-print help-text                # the #help reply for this printer
 email-print print report.pdf -s "#single #copies2"
 email-print test-page                # two-sided test sheet
 
-email-print setup                    # sign in to the printer's Gmail, choose who can print
+email-print setup                    # set everything up, step by step
 email-print watch                    # watch the mailbox and print what arrives
 email-print service install          # run in the background, starting with the computer
 email-print service                  # is it running, and its latest messages

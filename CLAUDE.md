@@ -44,16 +44,20 @@ the design, the decisions already made, and the commands.
 
 ## What's next
 
-README calls the work so far phases 1 to 3 (printing, the mailbox, running in
-the background on Linux). Next:
+README calls the work so far phases 1 to 4 (printing, the mailbox, running in
+the background on Linux, the guided setup in `guided.py`). Next:
 
-1. Guided installer: setup that also offers the optional pieces (the web engine,
-   LibreOffice for Office files), checks the printer and the mailbox, and offers
-   to install the background service.
-2. A settings page in the browser.
-3. Windows and macOS: their own service managers (Task Scheduler or a Windows
+1. A settings page in the browser.
+2. Windows and macOS: their own service managers (Task Scheduler or a Windows
    service; launchd), behind `background.manager()`. The watcher's one-at-a-time
-   lock uses `fcntl`, so Windows needs its own lock too.
+   lock uses `fcntl`, so Windows needs its own lock too. Setup's LibreOffice
+   step only knows Linux package managers.
+
+Decided for the guided setup (2026-12-03): it's setup only, not an installer for
+the program itself (a one-line installer can wait for Windows and macOS). It
+offers to run the LibreOffice install with sudo, showing the command first. Its
+checks are flash-and-beep when choosing the printer and the instructions email to
+the owner; it doesn't offer a test page.
 
 Ideas offered but not asked for yet:
 

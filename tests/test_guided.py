@@ -1,0 +1,341 @@
+"""The guided setup: each step, running it again with Enter, and stopping part way.
+
+The network, the printer, Gmail, downloads and the package manager are all
+stand-ins, so nothing is printed, sent or installed.
+"""
+
+import subprocess
+from types import SimpleNamespace
+from typing import ClassVar
+
+import pytest
+
+from emailprint import background, cli, config, credentials, discovery, gmail, guided, render, webengine
+from emailprint.background import NAME, Systemd
+from emailprint.options import MONO, SINGLE
+
+CANON = discovery.FoundPrinter(
+	"Canon GX2000 series", "ipps://canon.local:443/ipp/print", "192.0.2.10", "Canon GX2000", "uuid-canon", True
+)
+OTHER = discovery.FoundPrinter(
+	"Office laser", "ipp://laser.local:631/ipp/print", "192.0.2.11", "Laser", "uuid-2", False
+)
+LIBREOFFICE = ["sudo", "pacman", "-S", "--needed", "libreoffice-fresh"]
+
+
+class Terminal:
+	"""Types the given answers, in order, and keeps the questions asked."""
+
+	def __init__(self, monkeypatch, answers=()):
+		self.answers = list(answers)
+		self.prompts: list[str] = []
+		monkeypatch.setattr("builtins.input", self.input)
+		monkeypatch.setattr(guided.getpass, "getpass", self.input)
+
+	def input(self, prompt=""):
+		self.prompts.append(prompt)
+		if not self.answers:
+			raise AssertionError(f"Nothing left to answer: {prompt!r}")
+		answer = self.answers.pop(0)
+		if isinstance(answer, BaseException):
+			raise answer
+		return answer
+
+
+class FakePrinter:
+	identified: ClassVar[list[str]] = []
+
+	def __init__(self, uri):
+		self.uri = uri
+		self.caps = SimpleNamespace(name="Canon GX2000 series" if "canon" in uri else "Printer at " + uri)
+
+	def status(self):
+		return SimpleNamespace(summary=lambda: "State: idle\nProblems: none")
+
+	def identify(self):
+		FakePrinter.identified.append(self.uri)
+
+	def help_text(self, defaults):
+		return f"Add any of these words to the subject line ({defaults.describe()})."
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+	"""A computer with the Canon on the network and nothing set up yet."""
+	monkeypatch.setenv("EMAIL_PRINT_CONFIG", str(tmp_path / "config" / "config.toml"))
+	monkeypatch.setenv("EMAIL_PRINT_STATE", str(tmp_path / "state"))
+	w = SimpleNamespace(
+		printers=[CANON],
+		signed_in=[],
+		sign_in_error=None,
+		engine=None,
+		engine_installs=0,
+		office=None,
+		commands=[],
+		command_result=0,
+		sent=[],
+		system=[],
+	)
+	FakePrinter.identified = []
+	monkeypatch.setattr(guided, "Printer", FakePrinter)
+	monkeypatch.setattr(discovery, "browse", lambda seconds=4.0: list(w.printers))
+
+	def check_sign_in(address, password):
+		w.signed_in.append((address, password))
+		if w.sign_in_error:
+			raise w.sign_in_error
+
+	monkeypatch.setattr(gmail, "check_sign_in", check_sign_in)
+
+	class Outbox:
+		def __init__(self, address, password):
+			self.address = address
+
+		def send(self, message):
+			w.sent.append(message)
+
+	monkeypatch.setattr(gmail, "Outbox", Outbox)
+	monkeypatch.setattr(webengine, "installed_version", lambda: w.engine)
+
+	def install_engine(progress):
+		w.engine_installs += 1
+		w.engine = "131.0"
+		return "/engine"
+
+	monkeypatch.setattr(webengine, "install", install_engine)
+	monkeypatch.setattr(render, "find_browser", lambda configured=None: None)
+	monkeypatch.setattr(render, "find_office", lambda configured=None: w.office)
+	monkeypatch.setattr(guided, "office_install_command", lambda: LIBREOFFICE)
+	monkeypatch.setattr(guided, "terminal", lambda: True)
+
+	def run_command(command):
+		w.commands.append(command)
+		if w.command_result == 0:
+			w.office = "/usr/bin/soffice"
+		return w.command_result
+
+	monkeypatch.setattr(guided, "run_command", run_command)
+
+	def system(cmd, capture=True):
+		w.system.append(" ".join(cmd))
+		return subprocess.CompletedProcess(cmd, 0, "yes\n" if cmd[0] == "loginctl" else "", "")
+
+	w.mgr = Systemd(system, tmp_path / "units", user="sam")
+	monkeypatch.setattr(background, "manager", lambda: w.mgr)
+	return w
+
+
+def test_first_setup_goes_through_every_step(world, monkeypatch, capsys):
+	terminal = Terminal(
+		monkeypatch,
+		[
+			"",  # the only printer found
+			"",  # yes, flash and beep
+			"2",  # greyscale
+			"",  # both sides
+			"1",  # draft
+			"Printer@Example.com",
+			"abcd efgh ijkl mnop",  # the app password, as Google shows it
+			"owner@example.com",
+			"2",  # approved senders, and ask about anyone else
+			"a month",
+			"30",
+			"",  # yes, download the web engine
+			"",  # yes, install LibreOffice
+			"",  # yes, run in the background
+			"",  # yes, email the instructions
+		],
+	)
+	assert cli.main(["setup"]) == 0
+	assert terminal.answers == []
+	out = capsys.readouterr().out
+
+	cfg = config.load()
+	assert cfg.printer == config.PrinterSettings(CANON.name, CANON.uuid, CANON.uri)
+	assert FakePrinter.identified == [CANON.uri]
+	assert cfg.defaults == config.Defaults(colour="greyscale", sides="double", quality="draft")
+	assert (cfg.mail.address, cfg.mail.owner, cfg.mail.who_can_print, cfg.mail.keep_days) == (
+		"printer@example.com",
+		"owner@example.com",
+		"ask",
+		30,
+	)
+	assert world.signed_in == [("printer@example.com", "abcdefghijklmnop")]
+	assert credentials.load_password() == "abcdefghijklmnop"
+	assert guided.APP_PASSWORDS in out  # how to make an app password, since there's none saved
+	assert "Please type a number of days, or 0." in out
+	assert world.engine_installs == 1
+	assert world.commands == [LIBREOFFICE]
+	assert "LibreOffice is installed" in out
+	assert world.mgr.unit_path.exists()
+	assert f"systemctl --user enable {NAME}" in world.system
+
+	(message,) = world.sent
+	assert message["To"] == "owner@example.com"
+	assert message["Subject"] == "How to print on Canon GX2000 series"
+	body = message.get_content()
+	assert "To print on Canon GX2000 series, email printer@example.com." in body
+	assert "Word, Excel and PowerPoint files" in body
+	assert "the printer's owner is asked to OK it" in body
+	assert "greyscale" in body  # the options list, from the printer, with the new defaults
+
+	for n in range(1, 7):
+		assert f"Step {n} of 6:" in out
+	assert "All set. Email sent to printer@example.com prints on Canon GX2000 series." in out
+	assert "Old emails: to Gmail's Trash after 30 days." in out
+
+
+@pytest.fixture
+def set_up(world):
+	cfg = config.Config()
+	cfg.printer = config.PrinterSettings(CANON.name, CANON.uuid, CANON.uri)
+	cfg.defaults = config.Defaults(colour="greyscale", sides="single", quality="high")
+	cfg.mail.address = "printer@example.com"
+	cfg.mail.owner = "owner@example.com"
+	cfg.mail.who_can_print = "approved"
+	cfg.mail.keep_days = 45
+	config.save(cfg)
+	credentials.save_password("abcdefghijklmnop")
+	world.engine = "131.0"
+	world.office = "/usr/bin/soffice"
+	world.mgr.unit_dir.mkdir(parents=True)
+	world.mgr.unit_path.write_text("")
+	world.printers = [OTHER, CANON]
+	return cfg
+
+
+def test_running_it_again_keeps_every_answer_with_enter(set_up, world, monkeypatch, capsys):
+	before = config.load()
+	terminal = Terminal(monkeypatch, ["", "n", "", "", "", "", "", "", "", "", "n"])
+	assert cli.main(["setup"]) == 0
+	assert terminal.answers == []
+	assert config.load() == before
+	assert world.signed_in == [("printer@example.com", "abcdefghijklmnop")]  # checked again
+	out = capsys.readouterr().out
+	assert "2. Canon GX2000 series (chosen now)" in out
+	assert guided.APP_PASSWORDS not in out
+	assert "the web engine is installed (version 131.0)" in out
+	assert "LibreOffice is installed, so they print" in out
+	assert "Updated and restarted the background service" in out  # so it uses the settings
+	assert FakePrinter.identified == []
+	assert world.sent == []
+	assert world.commands == []
+
+
+def test_stopping_part_way_keeps_the_steps_already_done(world, monkeypatch, capsys):
+	Terminal(monkeypatch, ["", "n", "", "", "", KeyboardInterrupt()])
+	assert cli.main(["setup"]) == 130
+	assert config.load().printer.name == CANON.name
+	assert "Setup stopped. The steps you finished are saved" in capsys.readouterr().out
+
+
+def test_setup_stops_when_gmail_wont_accept_the_app_password(world, monkeypatch, capsys):
+	world.sign_in_error = gmail.SignInError("Gmail didn't accept the address and app password.")
+	Terminal(monkeypatch, ["", "n", "", "", "", "printer@example.com", "wrong", "wrong", "wrong"])
+	assert cli.main(["setup"]) == 1
+	assert len(world.signed_in) == 3
+	assert credentials.load_password() is None
+	assert "The mailbox isn't set up, so setup stopped here." in capsys.readouterr().out
+
+
+# Single steps
+
+
+def test_choosing_greyscale_and_one_side(world, monkeypatch):
+	Terminal(monkeypatch, ["2", "2", "3"])
+	cfg = config.Config()
+	guided.defaults_step(cfg, lambda _: None)
+	options = config.load().print_options()
+	assert (options.color, options.sides, options.quality) == (MONO, SINGLE, "high")
+
+
+def test_no_printer_found_then_its_address_typed(world, monkeypatch, capsys):
+	world.printers = []
+	Terminal(monkeypatch, ["", "ipp://192.0.2.5/ipp/print", "n"])
+	cfg = config.Config()
+	assert guided.printer_step(cfg, print) is not None
+	assert capsys.readouterr().out.count("No printers found.") == 2  # looked again after Enter
+	assert config.load().printer == config.PrinterSettings("Printer at ipp://192.0.2.5/ipp/print", "", cfg.printer.uri)
+
+
+def test_no_printer_found_and_skipped(world, monkeypatch, capsys):
+	world.printers = []
+	Terminal(monkeypatch, ["skip"])
+	assert guided.printer_step(config.Config(), print) is None
+	assert "No printer chosen." in capsys.readouterr().out
+
+
+def test_extras_declined(world, monkeypatch, capsys):
+	Terminal(monkeypatch, ["n", "n"])
+	guided.extras_step(config.Config(), print)
+	out = capsys.readouterr().out
+	assert "To install it later: email-print web-engine --install" in out
+	assert f"To install it later: {' '.join(LIBREOFFICE)}" in out
+	assert world.engine_installs == 0
+	assert world.commands == []
+
+
+def test_libreoffice_isnt_installed_without_someone_at_the_terminal(world, monkeypatch, capsys):
+	world.engine = "131.0"
+	monkeypatch.setattr(guided, "terminal", lambda: False)
+	Terminal(monkeypatch, [])  # nothing asked
+	guided.extras_step(config.Config(), print)
+	assert f"To install it later: {' '.join(LIBREOFFICE)}" in capsys.readouterr().out
+	assert world.commands == []
+
+
+def test_when_libreoffice_doesnt_install(world, monkeypatch, capsys):
+	world.engine = "131.0"
+	world.command_result = 1
+	Terminal(monkeypatch, [""])
+	guided.extras_step(config.Config(), print)
+	out = capsys.readouterr().out
+	assert "LibreOffice didn't install." in out
+	assert f"To install it later: {' '.join(LIBREOFFICE)}" in out
+
+
+@pytest.mark.parametrize(
+	("found", "uid", "command"),
+	[
+		("pacman", 1000, ["sudo", "pacman", "-S", "--needed", "libreoffice-fresh"]),
+		(
+			"apt-get",
+			1000,
+			["sudo", "apt-get", "install", "libreoffice-writer", "libreoffice-calc", "libreoffice-impress"],
+		),
+		("dnf", 0, ["dnf", "install", "libreoffice-writer", "libreoffice-calc", "libreoffice-impress"]),
+		(None, 1000, None),
+	],
+)
+def test_the_libreoffice_command_for_each_package_manager(monkeypatch, found, uid, command):
+	monkeypatch.setattr(guided.platform, "system", lambda: "Linux")
+	monkeypatch.setattr(guided.shutil, "which", lambda name: f"/usr/bin/{name}" if name == found else None)
+	monkeypatch.setattr(guided.os, "geteuid", lambda: uid)
+	assert guided.office_install_command() == command
+
+
+def test_instructions_without_the_printer_or_libreoffice(world):
+	cfg = config.Config()
+	cfg.printer.name = "Canon GX2000 series"
+	cfg.mail.address = "printer@example.com"
+	cfg.mail.who_can_print = "approved"
+	text = guided.instructions(cfg, None)
+	assert text.startswith("To print on Canon GX2000 series, email printer@example.com.\n")
+	assert "Attachments print: PDFs, photos and more." in text
+	assert "Only senders the printer's owner has approved can print." in text
+	assert "#help" in text  # the full options list
+
+
+def test_without_systemd_it_says_to_run_watch(world, monkeypatch, capsys):
+	monkeypatch.setattr(background, "manager", lambda: None)
+	guided.background_step(print)
+	assert "For now, run: email-print watch" in capsys.readouterr().out
+
+
+def test_a_who_can_print_setting_it_doesnt_know_is_asked_again(world, monkeypatch):
+	cfg = config.Config()
+	cfg.mail.address = "printer@example.com"
+	cfg.mail.who_can_print = "everybody"  # typed into the settings file by hand
+	Terminal(monkeypatch, ["none", "", ""])
+	guided.senders_step(cfg, lambda _: None)
+	assert config.load().mail.who_can_print == "anyone"

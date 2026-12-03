@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from emailprint import background, cli, config, credentials, gmail, watcher
+from emailprint import cli, config, credentials, gmail, watcher
 from emailprint.processor import LABELS
 from emailprint.state import State
 from emailprint.watcher import Stopping, StopWhenIdle
@@ -211,16 +211,3 @@ def test_tidy_with_everything_kept(mail, capsys):
 	assert cli.main(["tidy"]) == 0
 	assert "Keeping all emails" in capsys.readouterr().out
 	assert mail.commands == []
-
-
-def test_setup_asks_how_long_to_keep_emails(mail, monkeypatch, capsys):
-	answers = iter(["", "", "", "a month", "30"])  # address, owner, who can print: as they are
-	monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
-	monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: "")  # keep the saved app password
-	monkeypatch.setattr(gmail, "check_sign_in", lambda address, password: None)
-	monkeypatch.setattr(background, "manager", lambda: None)
-	assert cli.main(["setup"]) == 0
-	out = capsys.readouterr().out
-	assert "Please type a number of days, or 0." in out
-	assert "Old emails: to Gmail's Trash after 30 days." in out
-	assert config.load().mail.keep_days == 30

@@ -107,6 +107,20 @@ def _subject(msg: EmailMessage) -> str:
 	return " ".join(str(msg.get("Subject", "")).split())
 
 
+def new_message(cfg: config.Config, to: str, subject: str, body: str, kind: str = "auto-generated") -> EmailMessage:
+	"""An email from the printer's mailbox."""
+	m = EmailMessage()
+	m["From"] = formataddr((FROM_NAME, cfg.mail.address))
+	m["To"] = to
+	m["Subject"] = subject
+	m["Date"] = formatdate(localtime=True)
+	m["Message-ID"] = make_msgid("email-print", cfg.mail.address.rpartition("@")[2] or None)
+	m["Auto-Submitted"] = kind
+	m["X-Auto-Response-Suppress"] = "All"
+	m.set_content(body)
+	return m
+
+
 class Processor:
 	def __init__(
 		self,
@@ -563,16 +577,7 @@ class Processor:
 	# Sending ------------------------------------------------------------------------
 
 	def _new_message(self, to: str, subject: str, body: str, kind: str = "auto-generated") -> EmailMessage:
-		m = EmailMessage()
-		m["From"] = formataddr((FROM_NAME, self.cfg.mail.address))
-		m["To"] = to
-		m["Subject"] = subject
-		m["Date"] = formatdate(localtime=True)
-		m["Message-ID"] = make_msgid("email-print", self.cfg.mail.address.rpartition("@")[2] or None)
-		m["Auto-Submitted"] = kind
-		m["X-Auto-Response-Suppress"] = "All"
-		m.set_content(body)
-		return m
+		return new_message(self.cfg, to, subject, body, kind)
 
 	def _reply(
 		self,

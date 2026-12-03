@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import getpass
 import imaplib
 import platform
 import sys
@@ -17,6 +16,7 @@ from . import (
 	credentials,
 	discovery,
 	gmail,
+	guided,
 	ipp,
 	jobs,
 	processor,
@@ -209,103 +209,9 @@ def cmd_test_page(args: argparse.Namespace) -> int:
 
 # The mailbox -------------------------------------------------------------
 
-WHO = {
-	"anyone": "anyone",
-	"ask": "approved senders; you're asked about anyone else",
-	"approved": "approved senders only",
-}
-
-
-def _ask(prompt: str, current: str = "") -> str:
-	answer = input(f"{prompt}{f' [{current}]' if current else ''}: ").strip()
-	return answer or current
-
 
 def cmd_setup(args: argparse.Namespace) -> int:
-	cfg = config.load()
-	m = cfg.mail
-	say("Setting up the printer's mailbox. To keep a value shown in brackets, press Enter.")
-	say("")
-	while True:
-		address = _ask("The printer's Gmail address", m.address).lower()
-		if "@" in address:
-			break
-		say("That doesn't look like an email address.")
-	saved = credentials.load_password() if address == m.address.lower() else None
-	password = ""
-	for _ in range(3):
-		hint = "press Enter to keep the saved one" if saved else "typing is hidden"
-		password = credentials.clean(getpass.getpass(f"App password ({hint}): ")) or (saved or "")
-		if not password:
-			say("The app password is needed. It's 16 letters, from your Google Account's App passwords page.")
-			continue
-		say("Checking with Gmail...")
-		try:
-			gmail.check_sign_in(address, password)
-		except gmail.SignInError as e:
-			say(str(e))
-			password = ""
-			continue
-		except OSError as e:
-			say(f"Couldn't reach Gmail: {e}")
-			return 1
-		say("Gmail accepted it.")
-		break
-	if not password:
-		return 1
-
-	say("")
-	say("Your own email address gets approval requests, and a copy when someone not on your list prints.")
-	while True:
-		owner = _ask("Your own email address (or type none)", m.owner).lower()
-		if owner == "none":
-			owner = ""
-		if not owner or ("@" in owner and owner != address):
-			break
-		say("That needs to be a different email address from the printer's.")
-
-	say("")
-	say("Who can print by emailing the printer?")
-	say("1. anyone")
-	say("2. approved senders, and you're asked about anyone else")
-	say("3. approved senders only")
-	modes = {"1": "anyone", "2": "ask", "3": "approved"}
-	current = next(k for k, v in modes.items() if v == m.who_can_print)
-	while (choice := _ask("Choose 1, 2 or 3", current)) not in modes:
-		say("Please type 1, 2 or 3.")
-	mode = modes[choice]
-	if mode == "ask" and not owner:
-		say("Asking needs your own address, so it's set to approved senders only for now.")
-		mode = "approved"
-
-	say("")
-	say("So the mailbox doesn't fill up, emails the printer has finished with, and its replies,")
-	say("go to Gmail's Trash after a while. To keep one, star it in Gmail.")
-	while not (days := _ask("Keep them for how many days? (0 keeps them all)", str(m.keep_days))).isdigit():
-		say("Please type a number of days, or 0.")
-
-	m.address, m.owner, m.who_can_print, m.keep_days = address, owner, mode, int(days)
-	config.save(cfg)
-	credentials.save_password(password)
-	say("")
-	say(f"Saved. Email sent to {address} will print on {cfg.printer.name or 'the printer'}.")
-	say(f"Who can print: {WHO[mode]}.")
-	say(f"Old emails: {_keeping(m.keep_days)}.")
-	mgr = background.manager()
-	if mgr and mgr.installed():
-		try:
-			mgr.restart_if_running()
-			say("The background service now uses these settings.")
-		except background.ServiceError as e:
-			say(f"Couldn't restart the background service, so it still has the old settings. {e}")
-	else:
-		say("To run it in the background, starting with the computer: email-print service install")
-		say("Or to watch in this window: email-print watch")
-	return 0
-
-
-def _keeping(days: int) -> str:
-	return f"to Gmail's Trash after {watcher.days_text(days)}" if days > 0 else "all kept"
+	return guided.run(say)
 
 
 def cmd_tidy(args: argparse.Namespace) -> int:
@@ -343,7 +249,9 @@ def cmd_tidy(args: argparse.Namespace) -> int:
 	else:
 		say(f"Nothing the printer has finished with is older than {watcher.days_text(days)}.")
 	if not args.now:
-		say(f"Old emails: {_keeping(cfg.mail.keep_days)} (checked once a day). To change that: email-print setup")
+		say(
+			f"Old emails: {watcher.keeping_text(cfg.mail.keep_days)} (checked once a day). To change that: email-print setup"
+		)
 	return 0
 
 
@@ -369,7 +277,7 @@ def cmd_service(args: argparse.Namespace) -> int:
 		return 1
 	try:
 		if args.action == "install":
-			return _install_service(mgr)
+			return guided.install_service(mgr, say)
 		if args.action == "remove":
 			if not mgr.installed():
 				say("The background service isn't installed.")
@@ -386,29 +294,6 @@ def cmd_service(args: argparse.Namespace) -> int:
 		return 1
 
 
-def _install_service(mgr: background.Systemd) -> int:
-	cfg = config.load()
-	if not cfg.mail.address or not credentials.password_path().exists():
-		say("Set up the mailbox first: email-print setup")
-		return 1
-	if not (cfg.printer.name or cfg.printer.uri):
-		say("Choose the printer first: email-print printers, then: email-print use NAME")
-		return 1
-	again = mgr.installed()
-	elsewhere = not again and watcher.is_running()
-	lingering = mgr.install(background.command(), background.passed_on())
-	say(f"{'Updated and restarted' if again else 'Installed and started'} the background service ({mgr.unit_path}).")
-	if lingering:
-		say("It starts with the computer, even when nobody's signed in, and restarts by itself after a problem.")
-	else:
-		say("It starts when you sign in and restarts by itself after a problem.")
-		say(f"To keep it running when nobody's signed in: sudo loginctl enable-linger {mgr.user}")
-	if elsewhere:
-		say("email-print watch is also running in another window. The service takes over once you stop that one.")
-	say("To see how it's doing: email-print service status")
-	return 0
-
-
 def cmd_senders(args: argparse.Namespace) -> int:
 	cfg = config.load()
 	m = cfg.mail
@@ -417,7 +302,7 @@ def cmd_senders(args: argparse.Namespace) -> int:
 			raise SystemExit("Asking first needs your own email address. Run: email-print setup")
 		m.who_can_print = args.mode
 		config.save(cfg)
-	say(f"Who can print: {WHO[m.who_can_print]}")
+	say(f"Who can print: {guided.WHO[m.who_can_print]}")
 	say(f"Your address (owner): {m.owner or 'not set'}")
 	say("Approved senders: " + (", ".join(m.approved) if m.approved else "none"))
 	limits = []
@@ -526,7 +411,9 @@ def main(argv: list[str] | None = None) -> int:
 	p.add_argument("--generic", action="store_true", help="the list for any printer, without asking the printer")
 	p.set_defaults(func=cmd_help_text)
 
-	sub.add_parser("setup", help="sign in to the printer's Gmail and choose who can print").set_defaults(func=cmd_setup)
+	sub.add_parser("setup", help="set everything up, step by step: printer, mailbox, extras").set_defaults(
+		func=cmd_setup
+	)
 	p = sub.add_parser("watch", help="watch the mailbox and print what arrives")
 	p.add_argument("--once", action="store_true", help="handle what's waiting, then stop")
 	# How the background service runs it: if a watcher is already running, wait to take over.
