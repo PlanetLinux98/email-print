@@ -80,6 +80,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 	printer = connect(config.load(), args.printer)
 	say(f"{printer.caps.name} ({printer.uri})")
 	say(printer.status().summary())
+	say(printer.caps.sends())
 	return 0
 
 
@@ -133,12 +134,13 @@ def _run_print(
 			try:
 				if save_dir:
 					save_dir.mkdir(parents=True, exist_ok=True)
-					if item.is_photo:
+					if jobs.as_jpeg(printer, item):
 						out = save_dir / (path.stem + ".jpg")
 						out.write_bytes(item.jpeg or b"")
 					else:
-						out = save_dir / (path.stem + ".pwg")
-						pages, sheets = printer.build_raster(item.source, item.indexes, opts, out, say)
+						out = save_dir / (path.stem + printer.page_extension)
+						item_opts = jobs.page_options(item, opts)
+						pages, sheets = printer.build_pages(item.source, item.indexes, item_opts, out, say)  # type: ignore[arg-type]
 						say(f"{pages} page images on {sheets} sheet{'s' if sheets != 1 else ''}")
 					say(f"Saved instead of printing: {out}")
 					continue
@@ -197,8 +199,8 @@ def cmd_test_page(args: argparse.Namespace) -> int:
 	say(f"Printing a 2-page test ({opts.describe()}) on {caps.name}")
 	if args.save:
 		args.save.mkdir(parents=True, exist_ok=True)
-		out = args.save / "test-page.pwg"
-		pages, sheets = printer.build_raster(TestPages(), [0, 1], opts, out, say)
+		out = args.save / ("test-page" + printer.page_extension)
+		pages, sheets = printer.build_pages(TestPages(), [0, 1], opts, out, say)
 		say(f"Saved instead of printing: {out} ({pages} pages, {sheets} sheets)")
 		return 0
 	result = printer.print_pages(TestPages(), [0, 1], opts, "email-print test page", say)

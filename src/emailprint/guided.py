@@ -133,6 +133,7 @@ def _check_printer(cfg: config.Config, say: Say, printer: Printer, uuid: str, na
 	say(f"Using {name}.")
 	for line in status.summary().splitlines():
 		say(f"  {line}")
+	say(f"  {printer.caps.sends()}")
 	if yes(say, "Make it flash its lights and beep, so you know it's the right one?"):
 		try:
 			printer.identify()

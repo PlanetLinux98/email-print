@@ -3,6 +3,7 @@
 import io
 
 import pypdfium2
+import pytest
 from PIL import Image
 
 from emailprint import jobs
@@ -197,3 +198,81 @@ def test_photo_word_uses_the_smallest_margins_where_borderless_isnt_possible():
 	# Margins larger than the usual ones are never used.
 	wider = printer_with(formats={"image/jpeg"}, photo_margins=(800, 800, 800, 800))
 	assert _margins(wider.job_attributes(photo, "image/jpeg")) == [500] * 4
+
+
+# Page formats ---------------------------------------------------------------------------------
+
+
+def described(**attributes) -> Capabilities:
+	return Capabilities.from_attributes({k.replace("_", "-"): v for k, v in attributes.items()})
+
+
+def test_pwg_raster_is_preferred_then_apple_raster_then_pdf():
+	everything = ["application/pdf", "image/urf", "image/pwg-raster", "image/jpeg"]
+	assert described(document_format_supported=everything).page_format == "image/pwg-raster"
+	assert described(document_format_supported=everything[:2]).page_format == "image/urf"
+	assert described(document_format_supported=["application/pdf"]).page_format == "application/pdf"
+	assert described(document_format_supported=["image/jpeg"]).page_format is None
+
+
+def test_apple_raster_settings_come_from_urf_supported():
+	caps = described(
+		document_format_supported=["image/urf", "image/jpeg"],
+		urf_supported=["V1.4", "CP1", "PQ3-4-5", "RS300-600", "SRGB24", "W8", "DM2", "IS1"],
+	)
+	assert (caps.raster_dpi, caps.raster_types, caps.sheet_back) == (600, {"srgb_8", "sgray_8"}, "flipped")
+	caps = described(document_format_supported=["image/urf"], urf_supported=["V1.4", "RS300", "W8", "DM4"])
+	assert (caps.raster_dpi, caps.raster_types, caps.sheet_back) == (300, {"sgray_8"}, "manual-tumble")
+	# No duplex mode listed: the back is printed as it is.
+	assert described(document_format_supported=["image/urf"], urf_supported=["RS600", "W8"]).sheet_back == "normal"
+
+
+def test_resolution_is_600_dpi_where_possible_and_never_needlessly_large():
+	pwg = ["image/pwg-raster"]
+	res = "pwg_raster_document_resolution_supported"
+	assert described(document_format_supported=pwg, **{res: [(300, 300, 3), (600, 600, 3)]}).raster_dpi == 600
+	assert described(document_format_supported=pwg, **{res: [(300, 300, 3), (1200, 1200, 3)]}).raster_dpi == 300
+	assert described(document_format_supported=pwg, **{res: [(1200, 1200, 3)]}).raster_dpi == 1200
+	pdf = ["application/pdf"]
+	printer_res = [(600, 600, 3), (1200, 1200, 3), (236, 236, 4)]  # the last is in dots per centimetre
+	assert described(document_format_supported=pdf, printer_resolution_supported=printer_res).raster_dpi == 600
+	assert described(document_format_supported=pdf).raster_dpi == 300  # not said: a safe guess
+
+
+def test_pdf_page_colours_follow_the_printers_colour_modes():
+	pdf = ["application/pdf"]
+	assert described(
+		document_format_supported=pdf, print_color_mode_supported=["color", "monochrome"]
+	).raster_types == {
+		"srgb_8",
+		"sgray_8",
+	}
+	assert described(document_format_supported=pdf).raster_types == {"sgray_8"}
+
+
+def test_pdf_jobs_arent_scaled_and_keep_their_sides():
+	p = printer_with(formats={"application/pdf"}, sides={"one-sided", "two-sided-long-edge"})
+	attrs = p.job_attributes(parse_subject("#double #copies3").options, "application/pdf")
+	assert attrs["print-scaling"].value == "none"  # the page images already fill the paper
+	assert attrs["sides"].value == "two-sided-long-edge"
+	assert "copies" not in attrs  # the copies are in the PDF, each starting on a new sheet
+
+
+def test_a_printer_with_no_page_format_says_so(tmp_path):
+	pdf = tmp_path / "doc.pdf"
+	Image.new("RGB", (85, 110), "white").save(pdf)
+	photo = tmp_path / "photo.png"
+	Image.new("RGB", (60, 40), "red").save(photo)
+	opts = PrintOptions()
+
+	jpeg_only = printer_with(formats={"image/jpeg"})
+	assert "documents can't print on it" in jpeg_only.caps.sends()
+	with pytest.raises(jobs.RenderError, match="doesn't take PWG raster, Apple raster or PDF"):
+		jobs.prepare(pdf, opts, jpeg_only, tmp_path)
+	assert jobs.prepare(photo, opts, jpeg_only, tmp_path).jpeg  # photos still print, as JPEGs
+
+	neither = printer_with(formats={"application/postscript"})
+	with pytest.raises(jobs.RenderError, match="doesn't take PWG raster, Apple raster or PDF"):
+		jobs.prepare(photo, opts, neither, tmp_path)
+	result = neither.print_pages(None, [0], opts, "job")  # type: ignore[arg-type]
+	assert not result.ok and "doesn't take" in result.message

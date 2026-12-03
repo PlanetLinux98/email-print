@@ -45,6 +45,8 @@ class FakeProcessor:
 
 
 class FakePrinter:
+	caps = SimpleNamespace(sends=lambda: "Documents are sent as PWG raster at 600 dpi; photos as JPEGs.")
+
 	def __init__(self):
 		self.identified = 0
 
@@ -314,6 +316,7 @@ def test_printer_status_and_ink(page):
 	assert "<dt>Paper loaded</dt><dd>Letter (8.5 × 11 in)</dd>" in text
 	assert '<tr><th scope="row">Black(BK)</th><td>100%</td></tr>' in text
 	assert "MC (maintenance cartridge, how full)" in text
+	assert "<p>Documents are sent as PWG raster at 600 dpi; photos as JPEGs.</p>" in text
 	page.browser.post("/printer/identify")
 	assert page.printer.identified == 1
 	assert "Asked the printer to flash its lights and beep." in page.browser.get("/printer").text

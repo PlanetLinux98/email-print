@@ -1,8 +1,10 @@
 """Printing straight to an IPP Everywhere / AirPrint printer.
 
-Documents are sent as PWG raster page images and photos as JPEGs, with the
-job's options (sides, colour, quality, copies, paper type). Each job is then
-followed until the printer says it's finished.
+Documents are sent as page images: PWG raster where the printer takes it, else
+Apple raster (URF), else a PDF of the page images. Photos are sent as JPEGs, or
+as a page image when the printer doesn't take JPEGs. Each job carries its
+options (sides, colour, quality, paper type) and is followed until the printer
+says it's finished.
 """
 
 from __future__ import annotations
@@ -16,12 +18,20 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from . import ipp, pwg
+from . import ipp, pdfpages, pwg
 from .options import COLOR, DOUBLE, MONO, SINGLE, PrintOptions, help_text
 from .render import LETTER, Media
 
 PWG_RASTER = "image/pwg-raster"
+URF = "image/urf"
+PDF = "application/pdf"
 JPEG = "image/jpeg"
+PAGE_FORMATS = (PWG_RASTER, URF, PDF)  # in the order they're preferred
+FORMAT_NAMES = {PWG_RASTER: "PWG raster", URF: "Apple raster (URF)", PDF: "PDF"}
+EXTENSIONS = {PWG_RASTER: ".pwg", URF: ".urf", PDF: ".pdf"}
+NO_PAGE_FORMAT = "the printer doesn't take PWG raster, Apple raster or PDF, so documents can't be sent to it"
+# Apple raster's duplex modes: how the back of each sheet must be turned.
+_URF_SHEET_BACK = {"DM1": "normal", "DM2": "flipped", "DM3": "rotated", "DM4": "manual-tumble"}
 STANDARD_SIZES = {
 	(21590, 27940): "na_letter_8.5x11in",
 	(21000, 29700): "iso_a4_210x297mm",
@@ -57,20 +67,20 @@ class Capabilities:
 	def from_attributes(cls, a: dict[str, list[Any]]) -> Capabilities:
 		first = ipp.first
 		media = _ready_media(a)
-		res = first(a, "pwg-raster-document-resolution-supported")
-		dpis = [r[0] for r in a.get("pwg-raster-document-resolution-supported", []) if r[0] == r[1]]
-		dpi = 600 if 600 in dpis else (max(dpis) if dpis else (res[0] if res else 300))
+		formats = set(a.get("document-format-supported", []))
+		color_modes = set(a.get("print-color-mode-supported", ["monochrome"]))
+		dpi, types, sheet_back = _page_settings(a, _page_format(formats), color_modes)
 		copies = first(a, "copies-supported", (1, 1))
 		caps = cls(
 			name=first(a, "printer-dns-sd-name") or first(a, "printer-info") or first(a, "printer-name", "Printer"),
 			make_model=first(a, "printer-make-and-model", ""),
 			media=media,
-			formats=set(a.get("document-format-supported", [])),
+			formats=formats,
 			raster_dpi=dpi,
-			raster_types=set(a.get("pwg-raster-document-type-supported", [])),
-			sheet_back=first(a, "pwg-raster-document-sheet-back", "normal"),
+			raster_types=types,
+			sheet_back=sheet_back,
 			sides=set(a.get("sides-supported", ["one-sided"])),
-			color_modes=set(a.get("print-color-mode-supported", ["monochrome"])),
+			color_modes=color_modes,
 			qualities=set(a.get("print-quality-supported", [4])),
 			media_types=set(a.get("media-type-supported", [])),
 			max_copies=copies[1] if isinstance(copies, tuple) else 1,
@@ -80,11 +90,64 @@ class Capabilities:
 		return caps
 
 	@property
+	def page_format(self) -> str | None:
+		"""The format documents are sent in, or None if the printer takes none of them."""
+		return _page_format(self.formats)
+
+	def sends(self) -> str:
+		"""How documents and photos go to this printer, for the printer's status."""
+		if self.page_format is None:
+			return (
+				"It doesn't take PWG raster, Apple raster (URF) or PDF, the page formats email-print makes, "
+				"so documents can't print on it."
+			)
+		photos = "as JPEGs" if JPEG in self.formats else "as pages too"
+		return f"Documents are sent as {FORMAT_NAMES[self.page_format]} at {self.raster_dpi} dpi; photos {photos}."
+
+	@property
 	def photo_media_type(self) -> str | None:
 		for t in ("photographic-glossy", "photographic", "com.canon-mtglossy"):
 			if t in self.media_types:
 				return t
 		return next((t for t in sorted(self.media_types) if "photo" in t or "glossy" in t), None)
+
+
+def _page_format(formats: set[str]) -> str | None:
+	return next((f for f in PAGE_FORMATS if f in formats), None)
+
+
+def _pick_dpi(dpis: list[int], default: int) -> int:
+	"""600 dpi if the printer takes it; otherwise the finest below that, or failing that the coarsest."""
+	if not dpis:
+		return default
+	if 600 in dpis:
+		return 600
+	below = [d for d in dpis if d < 600]
+	return max(below) if below else min(dpis)
+
+
+def _page_settings(
+	a: dict[str, list[Any]], page_format: str | None, color_modes: set[str]
+) -> tuple[int, set[str], str]:
+	"""(dpi, page types as PWG names, how the back of a sheet is turned) for the format pages go in."""
+	if page_format == URF:
+		codes = set(a.get("urf-supported", []))
+		dpis = [int(d) for c in codes if c.startswith("RS") for d in c[2:].split("-") if d.isdigit()]
+		types = {t for code, t in (("SRGB24", "srgb_8"), ("W8", "sgray_8")) if code in codes}
+		back = next((_URF_SHEET_BACK[c] for c in sorted(codes) if c in _URF_SHEET_BACK), "normal")
+		return _pick_dpi(dpis, _printer_dpi(a)), types or {"sgray_8"}, back
+	if page_format == PDF:
+		types = {"sgray_8", "srgb_8"} if "color" in color_modes else {"sgray_8"}
+		return _printer_dpi(a), types, "normal"
+	dpis = [r[0] for r in a.get("pwg-raster-document-resolution-supported", []) if r[0] == r[1]]
+	types = set(a.get("pwg-raster-document-type-supported", [])) or {"sgray_8"}
+	return _pick_dpi(dpis, _printer_dpi(a)), types, ipp.first(a, "pwg-raster-document-sheet-back", "normal")
+
+
+def _printer_dpi(a: dict[str, list[Any]]) -> int:
+	"""The printer's own resolution, from printer-resolution-supported (units 3 are dots per inch)."""
+	dpis = [r[0] for r in a.get("printer-resolution-supported", []) if len(r) == 3 and r[2] == 3 and r[0] == r[1]]
+	return _pick_dpi(dpis, 300)
 
 
 def _ready_media(a: dict[str, list[Any]]) -> Media:
@@ -399,26 +462,39 @@ class Printer:
 			"print-quality": ipp.enum(self._quality(opts)),
 			"media-col": ipp.collection(self._media_col(opts, media)),
 		}
-		if document_format == PWG_RASTER:
-			attrs["sides"] = ipp.keyword(self._sides(opts))
-		else:
+		if photo:
 			attrs["sides"] = ipp.keyword(SINGLE)
 			# A borderless photo is already trimmed to the paper's shape, so "fill" crops nothing more.
 			attrs["print-scaling"] = ipp.keyword("fill" if borderless else "fit")
 			if opts.copies > 1:
 				attrs["copies"] = ipp.integer(min(opts.copies, self.caps.max_copies))
+			return attrs
+		# Page images already have their copies, and fill the paper exactly.
+		attrs["sides"] = ipp.keyword(self._sides(opts))
+		if document_format == PDF:
+			attrs["print-scaling"] = ipp.keyword("none")
 		return attrs
 
 	# Printing -------------------------------------------------------------
 
-	def build_raster(
+	@property
+	def page_extension(self) -> str:
+		"""The file extension for a saved job in this printer's page format."""
+		return EXTENSIONS.get(self.caps.page_format or PWG_RASTER, ".pwg")
+
+	def build_pages(
 		self, source: PageSource, indexes: list[int], opts: PrintOptions, out_path: Path, progress: ProgressFn = _quiet
 	) -> tuple[int, int]:
-		"""Write a PWG raster file for these pages. Returns (pages written, sheets)."""
+		"""Write a job file for these pages in the printer's page format. Returns (pages written, sheets)."""
 		caps = self.caps
+		fmt = caps.page_format
+		if fmt is None:
+			raise ipp.IPPError(NO_PAGE_FORMAT, status=0x040A)  # client-error-document-format-not-supported
 		media = caps.media
 		dpi = caps.raster_dpi
-		channels = 3 if self._color_mode(opts) == "color" and "srgb_8" in caps.raster_types else 1
+		gray = not (self._color_mode(opts) == "color" and "srgb_8" in caps.raster_types)
+		# A printer that only takes colour page images gets greyscale ones as colour.
+		channels = 1 if gray and "sgray_8" in caps.raster_types else 3
 		sides = self._sides(opts)
 		duplex = sides != SINGLE
 		tumble = sides == "two-sided-short-edge"
@@ -435,35 +511,44 @@ class Printer:
 				sequence.append(None)
 		total = len(sequence)
 
-		back_xf = _back_side_transform(caps.sheet_back, tumble) if duplex else (1, 1)
+		# The image for the back of a sheet is turned as the printer asks; a PDF printer turns it itself.
+		back_xf = _back_side_transform(caps.sheet_back, tumble) if duplex and fmt != PDF else (1, 1)
 		w, h = media.size_px(dpi)
+		encode: Callable[[np.ndarray], Any] = pdfpages.encode if fmt == PDF else pwg.encode_bitmap
 		# Later copies reuse the pages encoded for the first one.
-		encoded: dict[tuple[int | None, bool], bytes] = {}
+		encoded: dict[tuple[int | None, bool], Any] = {}
 
-		def page_bytes(index: int | None, back: bool) -> bytes:
-			key = (index, back)
+		def page_bytes(key: tuple[int | None, bool]) -> Any:
 			if key in encoded:
 				return encoded[key]
+			index, turned = key
 			if index is None:
 				img = np.full((h, w, channels), 255, dtype=np.uint8)
 			else:
 				progress(f"Preparing page {index + 1}")
-				img = source.render(index, media, dpi, channels)
-			if back and back_xf == (-1, -1):
+				img = source.render(index, media, dpi, 1 if gray else 3)
+				if img.shape[2] != channels:
+					img = np.repeat(img, channels, axis=2)
+			if turned and back_xf == (-1, -1):
 				img = img[::-1, ::-1]
-			elif back and back_xf == (1, -1):
+			elif turned and back_xf == (1, -1):
 				img = img[::-1, :]
-			elif back and back_xf == (-1, 1):
+			elif turned and back_xf == (-1, 1):
 				img = img[:, ::-1]
-			data = pwg.encode_bitmap(np.ascontiguousarray(img))
-			if copies > 1:
+			data = encode(np.ascontiguousarray(img))
+			if copies > 1 and fmt != PDF:  # the PDF keeps each picture once anyway
 				encoded[key] = data
 			return data
 
 		with open(out_path, "wb") as f:
-			f.write(pwg.SYNC)
+			pdf = pdfpages.PdfWriter(f, (media.width * 72 / 2540, media.height * 72 / 2540)) if fmt == PDF else None
+			f.write(pwg.urf_file_header(total) if fmt == URF else pwg.SYNC if fmt == PWG_RASTER else b"")
 			for pos, index in enumerate(sequence):
 				back = duplex and pos % 2 == 1
+				key = (index, back and back_xf != (1, 1))
+				if pdf is not None:
+					pdf.add_page(key, None if key in pdf.images else page_bytes(key), w, h, channels)
+					continue
 				header = pwg.PageHeader(
 					width=w,
 					height=h,
@@ -479,8 +564,10 @@ class Printer:
 					cross_feed_transform=back_xf[0] if back else 1,
 					feed_transform=back_xf[1] if back else 1,
 				)
-				f.write(header.pack())
-				f.write(page_bytes(index, back))
+				f.write(pwg.urf_page_header(header) if fmt == URF else header.pack())
+				f.write(page_bytes(key))
+			if pdf is not None:
+				pdf.close()
 		sheets = (total + 1) // 2 if duplex else total
 		return total, sheets
 
@@ -493,13 +580,14 @@ class Printer:
 		progress: ProgressFn = _quiet,
 		wait: bool = True,
 	) -> JobResult:
-		if PWG_RASTER not in self.caps.formats:
-			raise ipp.IPPError("this printer doesn't accept PWG raster page images")
+		fmt = self.caps.page_format
+		if fmt is None:
+			return JobResult(job_id=None, state="not sent", message=NO_PAGE_FORMAT)
 		with tempfile.TemporaryDirectory(prefix="email-print-job-") as tmp:
-			raster = Path(tmp) / "job.pwg"
-			pages, sheets = self.build_raster(source, indexes, opts, raster, progress)
+			job = Path(tmp) / ("job" + EXTENSIONS[fmt])
+			pages, sheets = self.build_pages(source, indexes, opts, job, progress)
 			progress(f"Sending {pages} page{'s' if pages != 1 else ''} to the printer")
-			result = self._submit(raster, PWG_RASTER, opts, job_name)
+			result = self._submit(job, fmt, opts, job_name)
 		result.pages, result.sheets = pages, sheets
 		return self.wait(result, progress) if wait and result.job_id else result
 
