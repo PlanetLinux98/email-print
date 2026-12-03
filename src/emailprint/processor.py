@@ -315,6 +315,8 @@ class Processor:
 			pdf = webpage.to_pdf(document, root / "message.pdf", browser)
 		except RenderError as e:
 			self.log(f"Couldn't lay out the formatted message ({e}); printing it as plain text")
+			for note in getattr(e, "__notes__", ()):  # what the web engine said
+				self.log(note)
 			return False
 		count = len(plan.items)
 		self._prepare(plan, pdf, opts, "the message", root)

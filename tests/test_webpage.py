@@ -1,6 +1,7 @@
 """Formatted (HTML) emails: rebuilt safely before the web engine sees them."""
 
 import io
+import os
 import re
 
 import pytest
@@ -182,3 +183,17 @@ def test_pictures_left_out_leave_a_note():
 	body = doc.split("<body>", 1)[1]
 	assert '<span class="email-print-note">Photo &lt;a&gt;.jpg: printed on a sheet of its own.</span>' in body
 	assert body.count("data:image/png") == 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the stand-in engine is a shell script")
+def test_a_failed_layout_says_what_the_engine_said(tmp_path):
+	"""The reason in the reply stays plain; what the engine said is kept for the log."""
+	engine = tmp_path / "engine"
+	engine.write_text("#!/bin/sh\necho 'starting' >&2\necho >&2\necho 'No usable sandbox!' >&2\nexit 1\n")
+	engine.chmod(0o755)
+	page = tmp_path / "page.html"
+	page.write_text("<p>x</p>")
+	with pytest.raises(render.RenderError) as caught:
+		render.html_to_pdf(page, tmp_path / "out.pdf", str(engine))
+	assert str(caught.value) == "the page couldn't be laid out for printing"
+	assert caught.value.__notes__ == ["The web engine said:\nstarting\nNo usable sandbox!"]

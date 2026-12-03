@@ -37,7 +37,11 @@ jobs:
       - name: Install CUPS's virtual printer and its raster filter, and fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cups-ipp-utils cups-core-drivers fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends cups-ipp-utils cups fonts-dejavu-core
+      - name: What the web engine tests will meet
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          which google-chrome chromium chrome-headless-shell || true
       - run: pip install -e '.[test]'
       - name: Run the tests (-rs lists any skipped, and why)
         run: pytest -rs
