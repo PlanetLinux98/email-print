@@ -3,65 +3,185 @@
 Emails already in the inbox when the program first starts are left alone, so
 the welcome emails of a new Gmail account don't print. After that, emails that
 arrive while the program is off are handled when it starts again.
+
+Only one watcher runs at a time, or an email could print twice. Asked to stop
+(SIGTERM, as the service manager sends), it finishes the email in hand first,
+for the same reason.
 """
 
 from __future__ import annotations
 
+import functools
 import imaplib
+import os
+import signal
 import ssl
+import sys
+import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
+from pathlib import Path
 
 from . import config, credentials, gmail, service
 from .processor import LABELS, NOT_PRINTED, Outcome, PrinterUnavailable, Processor
 from .state import State
 
+try:
+	import fcntl
+except ImportError:  # Windows: its own way comes with the Windows service
+	fcntl = None
+
 IDLE_SECONDS = 9 * 60  # Gmail ends IDLE after about 10 minutes
 RETRY_SECONDS = 2 * 60  # while the printer can't be reached
+EXIT_NOT_SET_UP = 78  # sysexits' EX_CONFIG: the service manager doesn't restart it for this
+
+
+class NotSetUp(Exception):
+	pass
+
+
+class AlreadyRunning(Exception):
+	pass
+
+
+class Stopping(BaseException):
+	"""Asked to stop. A BaseException, like KeyboardInterrupt, so nothing on the way catches it."""
+
+
+@functools.cache
+def _to_journal() -> bool:
+	"""True when the output goes straight to the system journal, which adds its own times."""
+	try:
+		st = os.fstat(sys.stdout.fileno())
+	except (OSError, ValueError, AttributeError):
+		return False
+	return os.environ.get("JOURNAL_STREAM") == f"{st.st_dev}:{st.st_ino}"
 
 
 def log(message: str) -> None:
-	print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {message}", flush=True)
+	print(message if _to_journal() else f"{datetime.now():%Y-%m-%d %H:%M:%S} {message}", flush=True)
+
+
+class StopWhenIdle:
+	"""The SIGTERM handler: stop at once while waiting, or as soon as the email in hand is
+	finished. A print stopped halfway would print again on the next start."""
+
+	def __init__(self) -> None:
+		self.busy = False
+		self.asked = False
+
+	def __call__(self, signum: int, frame: object) -> None:
+		self.asked = True
+		if not self.busy:
+			raise Stopping
+
+	def check(self) -> None:
+		"""Stop now if asked to: in case the Stopping raised while waiting turned into another error."""
+		if self.asked:
+			raise Stopping
+
+	@contextmanager
+	def busy_with_email(self) -> Iterator[None]:
+		self.busy = True
+		try:
+			yield
+		finally:
+			self.busy = False
+			self.check()
+
+
+@contextmanager
+def one_watcher(folder: Path, wait: bool, say: Callable[[str], None] = log) -> Iterator[None]:
+	"""Hold the watcher's lock. If another watcher has it, wait for it to stop, or raise AlreadyRunning."""
+	if fcntl is None:
+		yield
+		return
+	folder.mkdir(parents=True, exist_ok=True)
+	with open(folder / "watch.lock", "w") as lock:
+		try:
+			fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+		except BlockingIOError:
+			if not wait:
+				raise AlreadyRunning(
+					"email-print watch is already running, perhaps in the background (see: email-print service status)."
+				) from None
+			say("Another email-print watch is running; waiting for it to stop, then taking over.")
+			fcntl.flock(lock, fcntl.LOCK_EX)
+		yield
+
+
+def is_running(folder: Path | None = None) -> bool:
+	"""Whether a watcher is running now (one that holds the lock)."""
+	try:
+		with one_watcher(folder or config.state_dir(), wait=False):
+			return False
+	except AlreadyRunning:
+		return True
 
 
 def make_processor(cfg: config.Config, state: State, say: Callable[[str], None] = log) -> Processor:
 	password = credentials.load_password()
 	if not cfg.mail.address or not password:
-		raise SystemExit("The mailbox isn't set up yet. Run: email-print setup")
+		raise NotSetUp("The mailbox isn't set up yet. Run: email-print setup")
 	outbox = gmail.Outbox(cfg.mail.address, password)
 	processor = Processor(cfg, state, lambda: service.connect(processor.cfg, say=say), outbox.send, say)
 	return processor
 
 
-def handle_new(box: gmail.Mailbox, processor: Processor, state: State, say: Callable[[str], None] = log) -> bool:
+def handle_new(
+	box: gmail.Mailbox,
+	processor: Processor,
+	state: State,
+	say: Callable[[str], None] = log,
+	stop: StopWhenIdle | None = None,
+) -> bool:
 	"""Handle every email that arrived since last time. Returns True if the printer couldn't be reached."""
+	one_email = stop.busy_with_email if stop else nullcontext
 	processor.cfg = config.load()  # pick up changes made with other commands while running
-	for move in processor.expire_requests():
-		box.move_message(*move)
-	for uid in box.new_uids(state.last_uid):
-		raw = box.fetch(uid)
-		if raw is None:
-			state.advance(uid)
-			continue
-		try:
-			outcome = processor.handle(raw)
-		except PrinterUnavailable as e:
-			say(f"Can't reach the printer ({e}). Will try again in {RETRY_SECONDS // 60} minutes.")
-			return True
-		except Exception:  # noqa: BLE001 - one bad email mustn't stop the rest
-			say("Something went wrong with an email; filing it under Not printed:\n" + traceback.format_exc())
-			outcome = Outcome(NOT_PRINTED, "Not printed: something went wrong")
-		for move in outcome.moves:
+	with one_email():
+		for move in processor.expire_requests():
 			box.move_message(*move)
-		box.move(uid, outcome.folder)
-		state.advance(uid)
-		say(outcome.note)
+	for uid in box.new_uids(state.last_uid):
+		with one_email():
+			raw = box.fetch(uid)
+			if raw is None:
+				state.advance(uid)
+				continue
+			try:
+				outcome = processor.handle(raw)
+			except PrinterUnavailable as e:
+				say(f"Can't reach the printer ({e}). Will try again in {RETRY_SECONDS // 60} minutes.")
+				return True
+			except Exception:  # noqa: BLE001 - one bad email mustn't stop the rest
+				say("Something went wrong with an email; filing it under Not printed:\n" + traceback.format_exc())
+				outcome = Outcome(NOT_PRINTED, "Not printed: something went wrong")
+			for move in outcome.moves:
+				box.move_message(*move)
+			box.move(uid, outcome.folder)
+			state.advance(uid)
+			say(outcome.note)
 	return False
 
 
-def run(once: bool = False, say: Callable[[str], None] = log) -> None:
+def run(once: bool = False, say: Callable[[str], None] = log, wait: bool = False) -> None:
+	"""Watch the mailbox until stopped. With wait, if another watcher is running, wait to take over from it."""
+	stop = StopWhenIdle()
+	in_main = threading.current_thread() is threading.main_thread()
+	previous = signal.signal(signal.SIGTERM, stop) if in_main else None
+	try:
+		with one_watcher(config.state_dir(), wait, say):
+			_watch(once, say, stop)
+	except Stopping:
+		say("Stopped.")
+	finally:
+		if in_main:
+			signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+
+
+def _watch(once: bool, say: Callable[[str], None], stop: StopWhenIdle) -> None:
 	cfg = config.load()
 	state = State()
 	processor = make_processor(cfg, state, say)
@@ -79,16 +199,18 @@ def run(once: bool = False, say: Callable[[str], None] = log) -> None:
 				say(f"Watching {cfg.mail.address} for email to print.")
 				delay = 5
 				while True:
-					retry = handle_new(box, processor, state, say)
+					retry = handle_new(box, processor, state, say, stop)
 					if once:
 						return
 					box.wait(RETRY_SECONDS if retry else IDLE_SECONDS)
 		except gmail.SignInError as e:
+			stop.check()
 			if once:
 				raise SystemExit(str(e)) from None
 			say(f"{e} Trying again in 5 minutes.")
 			time.sleep(300)
 		except (imaplib.IMAP4.error, imaplib.IMAP4.abort, OSError, ssl.SSLError) as e:
+			stop.check()
 			if once:
 				raise
 			say(f"Lost the connection to Gmail ({e}). Trying again in {delay} seconds.")

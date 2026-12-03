@@ -28,8 +28,11 @@ the design, the decisions already made, and the commands.
 - The printer is a Canon MAXIFY GX2020, which calls itself "Canon GX2000 series".
   It takes only 600 dpi PWG raster or URF, and JPEG.
 - The web engine for formatted emails is installed in `~/.local/share/email-print/web-engine`.
-- Until the background service exists, `email-print watch` is run by hand. The
-  program's records are in `~/.local/state/email-print`.
+- `email-print service install` runs the watcher as a systemd user service with
+  lingering (`email-print service` shows how it's doing). It isn't installed on
+  this computer yet: `email-print watch` has been run by hand in a terminal, and
+  that older copy doesn't take the one-watcher lock, so stop it before installing
+  the service. The program's records are in `~/.local/state/email-print`.
 - To try an email end to end without printing or sending anything:
   `email-print preview FILE.eml --save DIR`. A made-up .eml needs an
   `Authentication-Results: mx.google.com; ... dmarc=pass header.from=...` header,
@@ -37,14 +40,16 @@ the design, the decisions already made, and the commands.
 
 ## What's next
 
-1. Background service: a systemd user service with lingering on Linux, so it runs
-   without anyone signed in, restarts on failure and logs to the journal. Commands
-   to install, remove and check it.
-2. Guided installer: setup that also offers the optional pieces (the web engine,
-   LibreOffice for Office files) and checks the printer and the mailbox.
-3. A settings page in the browser.
-4. Windows and macOS: their own service managers (Task Scheduler or a Windows
-   service; launchd).
+README calls the work so far phases 1 to 3 (printing, the mailbox, running in
+the background on Linux). Next:
+
+1. Guided installer: setup that also offers the optional pieces (the web engine,
+   LibreOffice for Office files), checks the printer and the mailbox, and offers
+   to install the background service.
+2. A settings page in the browser.
+3. Windows and macOS: their own service managers (Task Scheduler or a Windows
+   service; launchd), behind `background.manager()`. The watcher's one-at-a-time
+   lock uses `fcntl`, so Windows needs its own lock too.
 
 Ideas offered but not asked for yet:
 
