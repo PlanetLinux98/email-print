@@ -243,10 +243,17 @@ class Processor:
 			if (found.text.strip() or found.photos) and (opts.body or not attachments):
 				# #pages is for the attachments when there are any.
 				body_opts = replace(opts, pages=None) if attachments else opts
-				if not self._formatted_message(plan, msg, found, parsed, body_opts, root):
+				# With #photo, photos get sheets of their own rather than a place in the message.
+				own_sheet = list(found.photos) if opts.photo else []
+				shown = self._formatted_message(plan, msg, found, parsed, body_opts, root, own_sheet)
+				if shown is None:
 					self._plain_message(plan, msg, found, parsed, body_opts, root)
 					# Pictures can't go in plain text, so they follow the message.
 					attachments += [p for p in found.photos if p not in attachments]
+				else:
+					# A picture the message shows isn't printed a second time.
+					attachments = [a for a in attachments if a.data not in shown]
+					attachments += [p for p in own_sheet if p not in attachments]
 			for n, att in enumerate(attachments, 1):
 				folder = root / f"{n:02d}"
 				folder.mkdir()
@@ -266,21 +273,33 @@ class Processor:
 		parsed: ParsedSubject,
 		opts: PrintOptions,
 		root: Path,
-	) -> bool:
-		"""Print the message as it looks on screen, if it has formatting and the web engine is installed."""
+		leave_out: list[content.Attachment] = (),  # type: ignore[assignment]
+	) -> set[bytes] | None:
+		"""Print the message as it looks on screen, if it has formatting and the web engine is installed.
+
+		Returns the pictures the printed message shows, or None if it couldn't be printed this way.
+		"""
 		browser = self.cfg.tools.browser or None
 		if not found.html.strip() or parsed.options.latest or not render.find_browser(browser):
-			return False
+			return None
+		left_out = {p.data for p in leave_out}
+		inline = {cid: image for cid, image in found.inline.items() if image[1] not in left_out}
+		shown: set[str] = set()
 		try:
 			document = webpage.build_document(
-				found.html, plan.printer.caps.media, content.header_fields(msg, parsed.subject), found.inline
+				found.html, plan.printer.caps.media, content.header_fields(msg, parsed.subject), inline, shown=shown
 			)
 			pdf = webpage.to_pdf(document, root / "message.pdf", browser)
 		except RenderError as e:
 			self.log(f"Couldn't lay out the formatted message ({e}); printing it as plain text")
-			return False
+			return None
+		count = len(plan.items)
 		self._prepare(plan, pdf, opts, "the message", root)
-		return True
+		if len(plan.items) == count:
+			# Fall back to plain text, so its pictures still print after it.
+			self.log(f"Couldn't prepare the formatted message ({plan.failures.pop()}); printing it as plain text")
+			return None
+		return {inline[cid][1] for cid in shown}
 
 	def _plain_message(
 		self,

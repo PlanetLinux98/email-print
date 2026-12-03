@@ -275,7 +275,9 @@ def _page_css(media: Media) -> str:
 		f"@page {{ size: {media.width / 100:.1f}mm {media.height / 100:.1f}mm; margin: 10mm; }}\n"
 		"html, body { margin: 0; padding: 0; }\n"
 		"body { font-family: Arial, Helvetica, sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }\n"
-		"img { max-width: 100%; height: auto; }\n"
+		# Pictures never run past a page, and leave room for a short message on the same sheet.
+		f"img {{ max-width: 100%; max-height: {(media.height / 100 - 20) * 0.7:.0f}mm; height: auto;"
+		" object-fit: contain; break-inside: avoid; }\n"
 		".email-print-header { font: 10pt Arial, Helvetica, sans-serif; color: #000; border-bottom: 1px solid #888;"
 		" padding-bottom: 6px; margin-bottom: 14px; }\n"
 	)
@@ -287,14 +289,21 @@ def build_document(
 	header: list[tuple[str, str]] | None = None,
 	inline: dict[str, Image] | None = None,
 	fetch: Callable[[list[str]], dict[str, Image]] | None = fetch_images,
+	shown: set[str] | None = None,
 ) -> str:
-	"""A complete, self-contained page: the sanitised HTML, its pictures, and an optional header."""
+	"""A complete, self-contained page: the sanitised HTML, its pictures, and an optional header.
+
+	`shown`, if given, collects the Content-IDs of the email's own pictures that the page shows.
+	"""
 	inline = inline or {}
 	remote = fetch(image_sources(html)) if fetch else {}
 
 	def picture(src: str) -> str | None:
 		if src.lower().startswith("cid:"):
-			image = inline.get(unquote(src[4:]).strip("<> "))
+			cid = unquote(src[4:]).strip("<> ")
+			image = inline.get(cid)
+			if image and shown is not None:
+				shown.add(cid)
 			return data_uri(image) if image else None
 		if _DATA_IMAGE.match(src):
 			return src

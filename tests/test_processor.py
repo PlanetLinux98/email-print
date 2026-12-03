@@ -403,3 +403,29 @@ def test_without_the_engine_photos_follow_the_plain_message(env, monkeypatch):
 	text = "We had a great day at the lake. " * 20
 	env.proc.handle(html_email("Trip", text, f'<p>{text}</p><img src="cid:p1">', related=[("p1", jpeg())]))
 	assert [j.kind for j in env.printer.jobs] == ["pages", "photo"]
+
+
+def test_photo_email_with_body_prints_the_photo_once_inside_the_message(env, engine):
+	# What an iPhone sends: the photo placed in the message. HP prints it there, and so do we.
+	env.proc.handle(html_email("Look #body", "Look!", '<p>Look!</p><img src="cid:p1">', related=[("p1", jpeg())]))
+	assert [j.kind for j in env.printer.jobs] == ["pages"]
+	assert engine[0].count("data:image/jpeg;base64,") == 1
+
+
+def test_photo_word_gives_photos_their_own_sheets_and_leaves_them_out_of_the_message(env, engine):
+	env.proc.handle(
+		html_email("Look #body #photo", "Look!", '<p>Look!</p><img src="cid:p1">', related=[("p1", jpeg())])
+	)
+	assert [j.kind for j in env.printer.jobs] == ["pages", "photo"]
+	assert "data:image" not in engine[0] and "Look!" in engine[0]
+
+
+def test_photo_still_prints_if_the_formatted_message_fails(env, engine, monkeypatch):
+	def broken(document, out_pdf, browser=None):
+		out_pdf.write_bytes(b"not a pdf")
+		return out_pdf
+
+	monkeypatch.setattr("emailprint.webpage.to_pdf", broken)
+	env.proc.handle(html_email("Look #body", "Look!", '<p>Look!</p><img src="cid:p1">', related=[("p1", jpeg())]))
+	assert [j.kind for j in env.printer.jobs] == ["pages", "photo"]
+	assert env.printer.jobs[0].text and "Look!" in env.printer.jobs[0].text

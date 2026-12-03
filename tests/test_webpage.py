@@ -166,3 +166,18 @@ def test_engine_has_no_network(tmp_path):
 		server.shutdown()
 	assert (tmp_path / "raw.pdf").stat().st_size > 0
 	assert requests == []
+
+
+def test_pictures_fit_on_a_page_with_room_for_a_short_message():
+	# Letter: 279.4 mm tall, less 20 mm of margins, and 70% of that.
+	assert "max-height: 182mm" in build("<p>x</p>")
+
+
+def test_shown_pictures_are_reported():
+	shown: set[str] = set()
+	build(
+		'<img src="cid:a@x"><img src="cid:missing">',
+		inline={"a@x": ("image/png", png()), "b@x": ("image/png", png())},
+		shown=shown,
+	)
+	assert shown == {"a@x"}
