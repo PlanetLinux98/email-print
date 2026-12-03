@@ -4,11 +4,26 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import platform
 import sys
 import tempfile
 from pathlib import Path
 
-from . import config, content, credentials, discovery, gmail, ipp, jobs, processor, render, service, watcher, webengine
+from . import (
+	background,
+	config,
+	content,
+	credentials,
+	discovery,
+	gmail,
+	ipp,
+	jobs,
+	processor,
+	render,
+	service,
+	watcher,
+	webengine,
+)
 from .options import PrintOptions, help_text, parse_subject
 from .printer import Printer
 from .state import State
@@ -268,12 +283,78 @@ def cmd_setup(args: argparse.Namespace) -> int:
 	say("")
 	say(f"Saved. Email sent to {address} will print on {cfg.printer.name or 'the printer'}.")
 	say(f"Who can print: {WHO[mode]}.")
-	say("To start watching the mailbox, run: email-print watch")
+	mgr = background.manager()
+	if mgr and mgr.installed():
+		try:
+			mgr.restart_if_running()
+			say("The background service now uses these settings.")
+		except background.ServiceError as e:
+			say(f"Couldn't restart the background service, so it still has the old settings. {e}")
+	else:
+		say("To run it in the background, starting with the computer: email-print service install")
+		say("Or to watch in this window: email-print watch")
 	return 0
 
 
 def cmd_watch(args: argparse.Namespace) -> int:
-	watcher.run(once=args.once)
+	try:
+		watcher.run(once=args.once, wait=args.service)
+	except watcher.NotSetUp as e:
+		say(str(e))
+		return watcher.EXIT_NOT_SET_UP
+	except watcher.AlreadyRunning as e:
+		say(str(e))
+		return 1
+	return 0
+
+
+def cmd_service(args: argparse.Namespace) -> int:
+	mgr = background.manager()
+	if mgr is None:
+		say(f"Running in the background isn't available on {platform.system()} yet. For now, run: email-print watch")
+		return 1
+	if problem := mgr.unavailable():
+		say(problem)
+		return 1
+	try:
+		if args.action == "install":
+			return _install_service(mgr)
+		if args.action == "remove":
+			if not mgr.installed():
+				say("The background service isn't installed.")
+				return 0
+			say("Stopping the background service. If it's printing something, it finishes that first.")
+			mgr.remove()
+			say("Stopped it and removed it. To watch the mailbox in a window instead: email-print watch")
+			return 0
+		for line in mgr.status().summary():
+			say(line)
+		return 0
+	except background.ServiceError as e:
+		say(str(e))
+		return 1
+
+
+def _install_service(mgr: background.Systemd) -> int:
+	cfg = config.load()
+	if not cfg.mail.address or not credentials.password_path().exists():
+		say("Set up the mailbox first: email-print setup")
+		return 1
+	if not (cfg.printer.name or cfg.printer.uri):
+		say("Choose the printer first: email-print printers, then: email-print use NAME")
+		return 1
+	again = mgr.installed()
+	elsewhere = not again and watcher.is_running()
+	lingering = mgr.install(background.command(), background.passed_on())
+	say(f"{'Updated and restarted' if again else 'Installed and started'} the background service ({mgr.unit_path}).")
+	if lingering:
+		say("It starts with the computer, even when nobody's signed in, and restarts by itself after a problem.")
+	else:
+		say("It starts when you sign in and restarts by itself after a problem.")
+		say(f"To keep it running when nobody's signed in: sudo loginctl enable-linger {mgr.user}")
+	if elsewhere:
+		say("email-print watch is also running in another window. The service takes over once you stop that one.")
+	say("To see how it's doing: email-print service status")
 	return 0
 
 
@@ -397,7 +478,18 @@ def main(argv: list[str] | None = None) -> int:
 	sub.add_parser("setup", help="sign in to the printer's Gmail and choose who can print").set_defaults(func=cmd_setup)
 	p = sub.add_parser("watch", help="watch the mailbox and print what arrives")
 	p.add_argument("--once", action="store_true", help="handle what's waiting, then stop")
+	# How the background service runs it: if a watcher is already running, wait to take over.
+	p.add_argument("--service", action="store_true", help=argparse.SUPPRESS)
 	p.set_defaults(func=cmd_watch)
+	p = sub.add_parser("service", help="run the watcher in the background, starting with the computer")
+	p.add_argument(
+		"action",
+		nargs="?",
+		choices=["install", "remove", "status"],
+		default="status",
+		help="install (or update) and start it, stop and remove it, or show how it's doing (the default)",
+	)
+	p.set_defaults(func=cmd_service)
 	p = sub.add_parser("senders", help="show or change who can print")
 	p.add_argument("mode", nargs="?", choices=["anyone", "ask", "approved"])
 	p.set_defaults(func=cmd_senders)

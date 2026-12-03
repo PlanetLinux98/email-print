@@ -4,8 +4,8 @@ Email-to-print for printers that don't have it, like HP's ePrint. A computer
 that's always on watches a mailbox and prints what arrives, straight to the
 printer over the network.
 
-Status: printing (phase 1) and the mailbox (phase 2) work. Running as a background
-service and a guided installer are next.
+Status: printing (phase 1), the mailbox (phase 2) and running in the background
+on Linux (phase 3) work. A guided installer is next.
 
 ## How printing works
 
@@ -118,6 +118,9 @@ email-print test-page                # two-sided test sheet
 
 email-print setup                    # sign in to the printer's Gmail, choose who can print
 email-print watch                    # watch the mailbox and print what arrives
+email-print service install          # run in the background, starting with the computer
+email-print service                  # is it running, and its latest messages
+email-print service remove           # stop it and remove it
 email-print senders                  # who can print; also: senders anyone|ask|approved
 email-print approve friend@example.com
 email-print preview message.eml      # what an email would print, and the reply
@@ -131,6 +134,31 @@ for approval) are in `~/.local/state/email-print`.
 
 `--save FOLDER` on `print` and `test-page` writes the job to a file instead of
 printing it.
+
+## Running in the background
+
+`email-print service install` sets up the watcher as a systemd user service,
+`~/.config/systemd/user/email-print.service`, and starts it. Run it again after
+moving the program, to update the service.
+
+- It turns on "lingering" for your account, so the service starts with the
+  computer and keeps running when nobody is signed in. If the system won't allow
+  that without an administrator, it says so and gives the `sudo loginctl
+  enable-linger` command; until then it runs while you're signed in.
+- It restarts by itself 30 seconds after a problem, except when the mailbox
+  isn't set up, which restarting can't fix.
+- Its messages go to the system journal: `email-print service` shows the latest
+  ones, and `journalctl --user -u email-print` shows them all.
+- When it's stopped (by `service remove`, or when the computer shuts down), it
+  finishes the email in hand first, so nothing prints twice.
+- Only one watcher runs at a time. If `email-print watch` is already running in
+  a window, the service waits and takes over once that one stops.
+- `email-print setup` restarts the service so it uses the new settings.
+- `service remove` leaves lingering on, as other programs may rely on it. To turn
+  it off: `loginctl disable-linger`.
+
+Windows and macOS will use their own service managers; for now, run
+`email-print watch` there.
 
 ## Development
 
