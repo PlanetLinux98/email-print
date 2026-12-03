@@ -299,14 +299,24 @@ def find_browser(configured: str | None = None) -> str | None:
 	return None
 
 
-def run_with_timeout(cmd: list[str], timeout: float) -> int:
-	"""Run a program, and on timeout stop it and everything it started."""
+def run_with_timeout(cmd: list[str], timeout: float, log: Path | None = None) -> int:
+	"""Run a program, and on timeout stop it and everything it started. Its messages
+	go to the log file, if given."""
 	kwargs: dict = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+	if log:
+		kwargs["stderr"] = open(log, "wb")  # noqa: SIM115 - closed below
 	if os.name == "posix":
 		kwargs["start_new_session"] = True
 	else:
 		kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
-	proc = subprocess.Popen(cmd, **kwargs)
+	try:
+		return _wait(subprocess.Popen(cmd, **kwargs), timeout)
+	finally:
+		if log:
+			kwargs["stderr"].close()
+
+
+def _wait(proc: subprocess.Popen, timeout: float) -> int:
 	try:
 		return proc.wait(timeout=timeout)
 	except subprocess.TimeoutExpired:
@@ -360,12 +370,25 @@ def html_to_pdf(html_path: Path, out_pdf: Path, browser: str | None = None, offl
 				"--no-pings",
 			]
 		cmd.append(html_path.resolve().as_uri())
+		log = Path(profile) / "engine.log"
 		try:
-			run_with_timeout(cmd, 90)
+			run_with_timeout(cmd, 90, log)
 		except subprocess.TimeoutExpired as e:
 			raise RenderError("laying out the page took too long") from e
-	if not out_pdf.exists() or out_pdf.stat().st_size == 0:
-		raise RenderError("the page couldn't be laid out for printing")
+		if not out_pdf.exists() or out_pdf.stat().st_size == 0:
+			err = RenderError("the page couldn't be laid out for printing")
+			if said := last_lines(log):
+				err.add_note(f"The web engine said:\n{said}")  # for the log and tracebacks, not the reply
+			raise err
+
+
+def last_lines(log: Path, count: int = 8) -> str:
+	"""The last few lines a program wrote, for saying why it failed."""
+	try:
+		lines = [line for line in log.read_text(errors="replace").splitlines() if line.strip()]
+	except OSError:
+		return ""
+	return "\n".join(line[:300] for line in lines[-count:])
 
 
 # --- Plain text, drawn directly so no browser is needed --------------------

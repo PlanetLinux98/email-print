@@ -48,11 +48,15 @@ in this order:
 2. Done 2026-12-03: setup either way: a first-time setup in the browser
    alongside the terminal one, both writing the same settings; `setup STEP` for
    one step, and `settings --text`.
-3. Publishing: on GitHub (public, under the owner's account PlanetLinux98; ask
-   before creating the repo or pushing), MIT licence, tests on GitHub Actions
-   across Python versions rather than installing other Pythons here, and on PyPI
-   for `pipx install`, by trusted publishing from `publish.yml`. Ready locally
-   2026-12-03; the name was still being chosen.
+3. Publishing: on GitHub since 2026-12-03, public, at
+   https://github.com/PlanetLinux98/email-print, MIT licence. `tests.yml` runs on
+   every push: ruff, the tests on Python 3.11 to 3.14 on Ubuntu, and building the
+   package and installing it on its own. Publishing a GitHub release tagged
+   `vX.Y.Z` (matching pyproject's version) runs `publish.yml`, which tests again
+   and publishes to PyPI by trusted publishing, so no token is stored. PyPI needs
+   the pending publisher added first (project email-print, owner PlanetLinux98,
+   repository email-print, workflow publish.yml, environment pypi). The name
+   stays email-print: "ePrint" is HP's trademark, so not in the name.
 4. Windows and macOS: their own service managers (Task Scheduler or a Windows
    service; launchd), behind `background.manager()`. The watcher's one-at-a-time
    lock uses `fcntl`, so Windows needs its own lock too. Setup's LibreOffice
