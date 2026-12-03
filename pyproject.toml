@@ -1,24 +1,46 @@
 [project]
 name = "email-print"
 version = "0.1.0"
-description = "Email-to-print for printers that don't have it: watches a mailbox and prints what arrives."
+description = "Email-to-print for printers that don't have it: watches a Gmail mailbox and prints what arrives."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "PlanetLinux98" }]
 requires-python = ">=3.11"
+keywords = ["printing", "printer", "email", "eprint", "ipp", "airprint", "gmail"]
+classifiers = [
+	"Development Status :: 3 - Alpha",
+	"Environment :: Console",
+	"Intended Audience :: End Users/Desktop",
+	"Operating System :: POSIX :: Linux",
+	"Programming Language :: Python :: 3 :: Only",
+	"Programming Language :: Python :: 3.11",
+	"Programming Language :: Python :: 3.12",
+	"Programming Language :: Python :: 3.13",
+	"Programming Language :: Python :: 3.14",
+	"Topic :: Communications :: Email",
+	"Topic :: Printing",
+]
 dependencies = [
 	"numpy>=2",
 	"pillow>=10",
+	"pi-heif>=0.18",
 	"pypdfium2>=4",
 	"zeroconf>=0.130",
 ]
 
 [project.optional-dependencies]
-heic = ["pillow-heif>=0.16"]
 test = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/PlanetLinux98/email-print"
+Issues = "https://github.com/PlanetLinux98/email-print/issues"
 
 [project.scripts]
 email-print = "emailprint.cli:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

@@ -8,6 +8,7 @@ import os
 import platform
 import sys
 import tempfile
+from importlib import metadata
 from pathlib import Path
 
 from . import (
@@ -408,8 +409,16 @@ def cmd_web_engine(args: argparse.Namespace) -> int:
 	return 0
 
 
+def _version() -> str:
+	try:
+		return metadata.version("email-print")
+	except metadata.PackageNotFoundError:  # run from the source without installing
+		return "(not installed)"
+
+
 def main(argv: list[str] | None = None) -> int:
 	ap = argparse.ArgumentParser(prog="email-print", description="Print by email to printers that lack it.")
+	ap.add_argument("--version", action="version", version=f"email-print {_version()}")
 	ap.add_argument("--printer", help="printer address (ipp:// or ipps://) instead of the saved one")
 	sub = ap.add_subparsers(dest="command", required=True)
 
