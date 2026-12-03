@@ -46,5 +46,10 @@ the design, the decisions already made, and the commands.
 4. Windows and macOS: their own service managers (Task Scheduler or a Windows
    service; launchd).
 
+Ideas offered but not asked for yet:
+
+- A `#whole` word that keeps the whole picture when `#photo` prints borderless
+  (borderless trims about 11% of a phone photo on 4x6 paper).
+
 `email-print watch` waits for mail with IMAP IDLE using Python 3.14's imaplib;
 older Pythons fall back to checking every minute.

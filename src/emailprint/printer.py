@@ -50,6 +50,8 @@ class Capabilities:
 	media_types: set[str]
 	max_copies: int
 	borderless: bool = False  # photos can be printed to the edges of the loaded paper
+	# The smallest margins (top, left, right, bottom) listed for the loaded paper, short of none.
+	photo_margins: tuple[int, int, int, int] | None = None
 
 	@classmethod
 	def from_attributes(cls, a: dict[str, list[Any]]) -> Capabilities:
@@ -59,7 +61,7 @@ class Capabilities:
 		dpis = [r[0] for r in a.get("pwg-raster-document-resolution-supported", []) if r[0] == r[1]]
 		dpi = 600 if 600 in dpis else (max(dpis) if dpis else (res[0] if res else 300))
 		copies = first(a, "copies-supported", (1, 1))
-		return cls(
+		caps = cls(
 			name=first(a, "printer-dns-sd-name") or first(a, "printer-info") or first(a, "printer-name", "Printer"),
 			make_model=first(a, "printer-make-and-model", ""),
 			media=media,
@@ -74,6 +76,8 @@ class Capabilities:
 			max_copies=copies[1] if isinstance(copies, tuple) else 1,
 			borderless=_borderless(a, media),
 		)
+		caps.photo_margins = _smallest_margins(a, media, caps.photo_media_type)
+		return caps
 
 	@property
 	def photo_media_type(self) -> str | None:
@@ -122,6 +126,29 @@ def _borderless(a: dict[str, list[Any]], media: Media) -> bool:
 		if all(col.get(m, [None])[0] == 0 for m in _MARGINS):
 			return True
 	return False
+
+
+def _smallest_margins(
+	a: dict[str, list[Any]], media: Media, photo_type: str | None
+) -> tuple[int, int, int, int] | None:
+	"""The smallest margins the printer lists for the loaded paper, other than none at all.
+
+	Entries for the photo paper type are preferred, since that's what #photo asks for.
+	"""
+	found: list[tuple[str | None, tuple[int, int, int, int]]] = []
+	for col in a.get("media-col-database", []):
+		size = col.get("media-size", [{}])[0]
+		if (size.get("x-dimension", [None])[0], size.get("y-dimension", [None])[0]) != (media.width, media.height):
+			continue
+		margins = tuple(col.get(m, [None])[0] for m in _MARGIN_ORDER)
+		if None in margins or not any(margins):
+			continue
+		found.append((col.get("media-type", [None])[0], margins))  # type: ignore[arg-type]
+	pool = [m for t, m in found if t == photo_type] or [m for _, m in found]
+	return min(pool, key=sum) if pool else None
+
+
+_MARGIN_ORDER = ("media-top-margin", "media-left-margin", "media-right-margin", "media-bottom-margin")
 
 
 # --- Status ----------------------------------------------------------------
@@ -283,18 +310,32 @@ class Printer:
 		"""Whether photos with these options print to the edges of the paper."""
 		return self.caps.borderless and JPEG in self.caps.formats and self.effective(opts).photo
 
-	def _media_col(self, opts: PrintOptions, borderless: bool = False) -> dict[str, Any]:
+	def photo_media(self, opts: PrintOptions) -> Media:
+		"""The paper as a photo prints on it: with #photo, borderless where the printer can,
+		otherwise with the smallest margins it allows."""
 		m = self.caps.media
+		if self.borderless(opts):
+			return replace(m, top=0, left=0, right=0, bottom=0)
+		if (
+			opts.photo
+			and self.caps.photo_margins
+			and sum(self.caps.photo_margins) < m.top + m.left + m.right + m.bottom
+		):
+			top, left, right, bottom = self.caps.photo_margins
+			return replace(m, top=top, left=left, right=right, bottom=bottom)
+		return m
+
+	def _media_col(self, opts: PrintOptions, media: Media | None = None) -> dict[str, Any]:
+		m = media or self.caps.media
 		media_type = m.media_type
 		if opts.photo and self.caps.photo_media_type:
 			media_type = self.caps.photo_media_type
-		margins = (0, 0, 0, 0) if borderless else (m.top, m.left, m.right, m.bottom)
 		return {
 			"media-size": {"x-dimension": ipp.integer(m.width), "y-dimension": ipp.integer(m.height)},
-			"media-top-margin": ipp.integer(margins[0]),
-			"media-left-margin": ipp.integer(margins[1]),
-			"media-right-margin": ipp.integer(margins[2]),
-			"media-bottom-margin": ipp.integer(margins[3]),
+			"media-top-margin": ipp.integer(m.top),
+			"media-left-margin": ipp.integer(m.left),
+			"media-right-margin": ipp.integer(m.right),
+			"media-bottom-margin": ipp.integer(m.bottom),
 			"media-type": ipp.keyword(media_type),
 		}
 
@@ -350,11 +391,13 @@ class Printer:
 		)
 
 	def job_attributes(self, opts: PrintOptions, document_format: str) -> dict[str, Any]:
-		borderless = document_format == JPEG and self.borderless(opts)
+		photo = document_format == JPEG
+		borderless = photo and self.borderless(opts)
+		media = self.photo_media(opts) if photo else self.caps.media
 		attrs: dict[str, Any] = {
 			"print-color-mode": ipp.keyword(self._color_mode(opts)),
 			"print-quality": ipp.enum(self._quality(opts)),
-			"media-col": ipp.collection(self._media_col(opts, borderless)),
+			"media-col": ipp.collection(self._media_col(opts, media)),
 		}
 		if document_format == PWG_RASTER:
 			attrs["sides"] = ipp.keyword(self._sides(opts))
