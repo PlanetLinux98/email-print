@@ -5,6 +5,7 @@
 - emails waiting for the owner's approval, with a copy of each
 - pages printed today, for the daily limit
 - recent replies, so it never floods anyone with email
+- the day it last tidied the mailbox
 """
 
 from __future__ import annotations
@@ -96,6 +97,15 @@ class State:
 		self.data["replies"].setdefault(address, []).append(time.time())
 		for addr in [a for a, times in self.data["replies"].items() if not times]:
 			del self.data["replies"][addr]
+		self.save()
+
+	# Tidying the mailbox, once a day
+
+	def tidied_today(self) -> bool:
+		return self.data.get("tidied") == date.today().isoformat()
+
+	def mark_tidied(self) -> None:
+		self.data["tidied"] = date.today().isoformat()
 		self.save()
 
 	# Emails waiting for the owner's approval

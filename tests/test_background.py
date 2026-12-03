@@ -268,7 +268,7 @@ def test_asked_to_stop_while_waiting_it_stops_at_once(sigterm):
 
 def test_asked_to_stop_while_printing_it_finishes_the_email_first(sigterm):
 	finished = False
-	with pytest.raises(Stopping), sigterm.busy_with_email():
+	with pytest.raises(Stopping), sigterm.uninterrupted():
 		os.kill(os.getpid(), signal.SIGTERM)
 		time.sleep(0.1)
 		finished = True

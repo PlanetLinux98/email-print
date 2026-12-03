@@ -81,6 +81,7 @@ class Mail:
 	approved: list[str] = field(default_factory=list)
 	pages_per_email: int = 50  # 0 for no limit; the owner has no limits
 	pages_per_day: int = 200
+	keep_days: int = 90  # emails it's finished with, and its replies, go to Gmail's Trash after this; 0 keeps them
 
 	def is_owner(self, address: str) -> bool:
 		return bool(self.owner) and address.lower() == self.owner.lower()

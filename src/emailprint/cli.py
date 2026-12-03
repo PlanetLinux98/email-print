@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import imaplib
 import platform
 import sys
 import tempfile
@@ -277,12 +278,19 @@ def cmd_setup(args: argparse.Namespace) -> int:
 		say("Asking needs your own address, so it's set to approved senders only for now.")
 		mode = "approved"
 
-	m.address, m.owner, m.who_can_print = address, owner, mode
+	say("")
+	say("So the mailbox doesn't fill up, emails the printer has finished with, and its replies,")
+	say("go to Gmail's Trash after a while. To keep one, star it in Gmail.")
+	while not (days := _ask("Keep them for how many days? (0 keeps them all)", str(m.keep_days))).isdigit():
+		say("Please type a number of days, or 0.")
+
+	m.address, m.owner, m.who_can_print, m.keep_days = address, owner, mode, int(days)
 	config.save(cfg)
 	credentials.save_password(password)
 	say("")
 	say(f"Saved. Email sent to {address} will print on {cfg.printer.name or 'the printer'}.")
 	say(f"Who can print: {WHO[mode]}.")
+	say(f"Old emails: {_keeping(m.keep_days)}.")
 	mgr = background.manager()
 	if mgr and mgr.installed():
 		try:
@@ -293,6 +301,49 @@ def cmd_setup(args: argparse.Namespace) -> int:
 	else:
 		say("To run it in the background, starting with the computer: email-print service install")
 		say("Or to watch in this window: email-print watch")
+	return 0
+
+
+def _keeping(days: int) -> str:
+	return f"to Gmail's Trash after {watcher.days_text(days)}" if days > 0 else "all kept"
+
+
+def cmd_tidy(args: argparse.Namespace) -> int:
+	cfg = config.load()
+	days = cfg.mail.keep_days if args.days is None else args.days
+	password = credentials.load_password()
+	if not cfg.mail.address or not password:
+		say("Set up the mailbox first: email-print setup")
+		return 1
+	if days <= 0:
+		say(
+			"Keeping all emails (the setting is 0 days). To see how many are older than 90 days: email-print tidy --days 90"
+		)
+		return 0
+	try:
+		with gmail.Mailbox(cfg.mail.address, password) as box:
+			box.prepare(processor.LABELS)
+			count = box.tidy(watcher.tidy_query(days), dry_run=not args.now)
+	except gmail.SignInError as e:
+		say(str(e))
+		return 1
+	except (imaplib.IMAP4.error, OSError) as e:
+		say(f"Couldn't tidy the mailbox: {e}")
+		return 1
+	emails = f"{count} email{'s' if count != 1 else ''}"
+	if args.now:
+		say(
+			f"Moved {emails} older than {watcher.days_text(days)} to Gmail's Trash. Gmail deletes them for good after 30 days."
+		)
+	elif count:
+		say(
+			f"{emails} the printer has finished with {'are' if count != 1 else 'is'} older than {watcher.days_text(days)}."
+		)
+		say("To move them to Gmail's Trash now: email-print tidy --now" + (f" --days {days}" if args.days else ""))
+	else:
+		say(f"Nothing the printer has finished with is older than {watcher.days_text(days)}.")
+	if not args.now:
+		say(f"Old emails: {_keeping(cfg.mail.keep_days)} (checked once a day). To change that: email-print setup")
 	return 0
 
 
@@ -490,6 +541,10 @@ def main(argv: list[str] | None = None) -> int:
 		help="install (or update) and start it, stop and remove it, or show how it's doing (the default)",
 	)
 	p.set_defaults(func=cmd_service)
+	p = sub.add_parser("tidy", help="how many old emails would go to Gmail's Trash; --now moves them")
+	p.add_argument("--now", action="store_true", help="move them to Gmail's Trash now")
+	p.add_argument("--days", type=int, help="older than this many days, instead of the setting")
+	p.set_defaults(func=cmd_tidy)
 	p = sub.add_parser("senders", help="show or change who can print")
 	p.add_argument("mode", nargs="?", choices=["anyone", "ask", "approved"])
 	p.set_defaults(func=cmd_senders)
