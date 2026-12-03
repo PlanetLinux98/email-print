@@ -164,7 +164,7 @@ class Approvals:
 
 WHO_OPTIONS = (
 	("anyone", "Anyone"),
-	("ask", "Approved senders. You’re asked about anyone else."),
+	("ask", "Approved senders. Asks approval for others."),
 	("approved", "Approved senders only"),
 )
 

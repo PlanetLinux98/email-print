@@ -33,7 +33,7 @@ LIBREOFFICE = "https://www.libreoffice.org/download/"
 
 WHO = {
 	"anyone": "anyone",
-	"ask": "approved senders; you're asked about anyone else",
+	"ask": "approved senders; asks approval for others",
 	"approved": "approved senders only",
 }
 
@@ -223,7 +223,7 @@ def senders_step(cfg: config.Config, say: Say) -> None:
 		choose(
 			say,
 			"Type 1, 2 or 3",
-			["anyone", "approved senders, and you're asked about anyone else", "approved senders only"],
+			["anyone", "approved senders, and asks approval for others", "approved senders only"],
 			modes.index(m.who_can_print) if m.who_can_print in modes else 0,
 		)
 	]
