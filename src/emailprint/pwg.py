@@ -1,8 +1,13 @@
-"""PWG Raster (PWG 5102.4): the page-image format IPP Everywhere printers accept.
+"""Page images for printers: PWG Raster and Apple Raster (URF).
 
-Each page is a 1796-byte header followed by the image, compressed line by line
-with a simple run-length scheme. The encoder is vectorised with NumPy so a
-600 dpi Letter page encodes in well under a second.
+PWG Raster (PWG 5102.4) is the format IPP Everywhere printers accept. Each page
+is a 1796-byte header followed by the image, compressed line by line with a
+simple run-length scheme. The encoder is vectorised with NumPy so a 600 dpi
+Letter page encodes in well under a second.
+
+Apple Raster (URF), which AirPrint printers accept, compresses lines the same
+way, with a short header: "UNIRAST", the number of pages, then 32 bytes before
+each page. The encoder never writes the one code the two read differently.
 """
 
 from __future__ import annotations
@@ -18,6 +23,12 @@ HEADER_SIZE = 1796
 CSPACE_SGRAY = 18
 CSPACE_SRGB = 19
 _ROW_BATCH = 256
+
+URF_SYNC = b"UNIRAST\0"
+URF_HEADER_SIZE = 32
+URF_SGRAY = 0
+URF_SRGB = 1
+URF_ONE_SIDED, URF_SHORT_EDGE, URF_LONG_EDGE = 1, 2, 3
 
 
 @dataclass
@@ -168,7 +179,53 @@ def write_page(out: BinaryIO, header: PageHeader, img: np.ndarray) -> None:
 	out.write(encode_bitmap(img))
 
 
+def urf_file_header(pages: int) -> bytes:
+	return URF_SYNC + struct.pack(">I", pages)
+
+
+def urf_page_header(header: PageHeader) -> bytes:
+	"""The 32 bytes before each page in Apple Raster. The back of a sheet is
+	turned in the image itself, as for PWG Raster, so there's no field for it."""
+	h = bytearray(URF_HEADER_SIZE)
+	h[0] = 8 * header.channels  # bits per pixel
+	h[1] = URF_SRGB if header.channels == 3 else URF_SGRAY
+	h[2] = (URF_SHORT_EDGE if header.tumble else URF_LONG_EDGE) if header.duplex else URF_ONE_SIDED
+	h[3] = header.quality
+	struct.pack_into(">III", h, 12, header.width, header.height, header.dpi)
+	return bytes(h)
+
+
 # --- Decoding, used by the tests to check the encoder ---------------------
+
+
+def _decode_image(data: bytes, pos: int, width: int, height: int, channels: int) -> tuple[np.ndarray, int]:
+	img = np.empty((height, width, channels), dtype=np.uint8)
+	y = 0
+	while y < height:
+		repeat = data[pos] + 1
+		pos += 1
+		line = bytearray()
+		x = 0
+		while x < width:
+			code = data[pos]
+			pos += 1
+			if code == 128:
+				line += b"\xff" * (channels * (width - x))
+				x = width
+			elif code < 128:
+				count = code + 1
+				line += data[pos : pos + channels] * count
+				pos += channels
+				x += count
+			else:
+				count = 257 - code
+				line += data[pos : pos + channels * count]
+				pos += channels * count
+				x += count
+		row = np.frombuffer(bytes(line), dtype=np.uint8).reshape(width, channels)
+		img[y : y + repeat] = row
+		y += repeat
+	return img, pos
 
 
 def decode(data: bytes) -> list[tuple[dict, np.ndarray]]:
@@ -197,31 +254,32 @@ def decode(data: bytes) -> list[tuple[dict, np.ndarray]]:
 			"media_type": h[128:192].split(b"\0")[0].decode(),
 			"page_size_name": h[1732:1796].split(b"\0")[0].decode(),
 		}
-		img = np.empty((height, width, channels), dtype=np.uint8)
-		y = 0
-		while y < height:
-			repeat = data[pos] + 1
-			pos += 1
-			line = bytearray()
-			x = 0
-			while x < width:
-				code = data[pos]
-				pos += 1
-				if code == 128:
-					line += b"\xff" * (channels * (width - x))
-					x = width
-				elif code < 128:
-					count = code + 1
-					line += data[pos : pos + channels] * count
-					pos += channels
-					x += count
-				else:
-					count = 257 - code
-					line += data[pos : pos + channels * count]
-					pos += channels * count
-					x += count
-			row = np.frombuffer(bytes(line), dtype=np.uint8).reshape(width, channels)
-			img[y : y + repeat] = row
-			y += repeat
+		img, pos = _decode_image(data, pos, width, height, channels)
+		pages.append((info, img))
+	return pages
+
+
+def decode_urf(data: bytes) -> list[tuple[dict, np.ndarray]]:
+	if data[:8] != URF_SYNC:
+		raise ValueError("not an Apple raster stream")
+	count = struct.unpack_from(">I", data, 8)[0]
+	pos = 12
+	pages = []
+	while pos < len(data):
+		h = data[pos : pos + URF_HEADER_SIZE]
+		pos += URF_HEADER_SIZE
+		width, height, dpi = struct.unpack_from(">III", h, 12)
+		channels = h[0] // 8
+		info = {
+			"pages_in_file": count,
+			"bits": h[0],
+			"color_space": h[1],
+			"duplex": h[2],
+			"quality": h[3],
+			"width": width,
+			"height": height,
+			"dpi": dpi,
+		}
+		img, pos = _decode_image(data, pos, width, height, channels)
 		pages.append((info, img))
 	return pages

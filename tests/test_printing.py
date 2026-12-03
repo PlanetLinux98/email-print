@@ -8,15 +8,17 @@ import shutil
 import socket
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
+import pypdfium2
 import pytest
 from PIL import Image, ImageDraw
 
 from emailprint import jobs, pwg
 from emailprint.options import parse_subject
-from emailprint.printer import Printer
+from emailprint.printer import Capabilities, Printer
 
 ATTRS = """\
 ATTR mimeMediaType document-format-supported image/pwg-raster,image/jpeg
@@ -31,6 +33,9 @@ ATTR rangeOfInteger copies-supported 1-99
 """
 
 pytestmark = pytest.mark.skipif(not shutil.which("ippeveprinter"), reason="needs CUPS's ippeveprinter")
+# Run as each job's print command, so the virtual printer finishes jobs straight away instead of
+# pretending to print for 5 to 15 seconds. It still keeps every job it receives.
+TRUE = shutil.which("true") or "/bin/true"
 
 
 def free_port() -> int:
@@ -39,10 +44,9 @@ def free_port() -> int:
 		return s.getsockname()[1]
 
 
-@pytest.fixture(scope="module")
-def virtual(tmp_path_factory):
-	root = tmp_path_factory.mktemp("ippeve")
-	(root / "attrs.conf").write_text(ATTRS)
+@contextmanager
+def ippeveprinter(root: Path, *options: str):
+	"""Run a virtual printer with these options, keeping the jobs it receives in root/spool."""
 	spool = root / "spool"
 	spool.mkdir()
 	port = free_port()
@@ -58,9 +62,9 @@ def virtual(tmp_path_factory):
 			str(port),
 			"-d",
 			str(spool),
-			"-a",
-			str(root / "attrs.conf"),
-			"Virtual Test Printer",
+			"-c",
+			TRUE,
+			*options,
 		],
 		cwd=root,
 		stdout=subprocess.DEVNULL,
@@ -80,6 +84,40 @@ def virtual(tmp_path_factory):
 		proc.wait(timeout=10)
 
 
+@pytest.fixture(scope="module")
+def virtual(tmp_path_factory):
+	"""A colour, two-sided printer that takes PWG raster, and wants the backs of sheets rotated."""
+	root = tmp_path_factory.mktemp("ippeve")
+	(root / "attrs.conf").write_text(ATTRS)
+	with ippeveprinter(root, "-a", str(root / "attrs.conf"), "Virtual Test Printer") as printer:
+		yield printer
+
+
+@pytest.fixture(scope="module")
+def pdf_printer(tmp_path_factory):
+	"""A greyscale, two-sided printer that takes only PDF and JPEG."""
+	root = tmp_path_factory.mktemp("ippeve-pdf")
+	with ippeveprinter(root, "-2", "-f", "application/pdf,image/jpeg", "Virtual PDF Printer") as printer:
+		yield printer
+
+
+@pytest.fixture(scope="module")
+def urf_printer(tmp_path_factory):
+	"""A greyscale, two-sided printer that takes only Apple raster (URF)."""
+	root = tmp_path_factory.mktemp("ippeve-urf")
+	with ippeveprinter(root, "-2", "-f", "image/urf", "Virtual AirPrint Printer") as printer:
+		yield printer
+
+
+def described_as(printer: Printer, **attributes: list) -> Printer:
+	"""The same virtual printer, describing itself with these attributes instead. It keeps
+	whatever it's sent without checking, so this shows what's sent to such a printer."""
+	attrs = printer.client.get_printer_attributes() | {k.replace("_", "-"): v for k, v in attributes.items()}
+	other = Printer(printer.uri)
+	other._caps = Capabilities.from_attributes(attrs)
+	return other
+
+
 def make_pdf(path: Path, pages: int) -> None:
 	"""A PDF whose page k has a black square in its top-left corner and k grey bars."""
 	images = []
@@ -94,7 +132,11 @@ def make_pdf(path: Path, pages: int) -> None:
 
 
 def spooled(spool: Path, job_id: int) -> Path:
-	matches = [p for p in spool.iterdir() if p.name.startswith(f"{job_id}-") or p.name.startswith(f"{job_id:05d}")]
+	matches = [
+		p
+		for p in spool.iterdir()
+		if (p.name.startswith(f"{job_id}-") or p.name.startswith(f"{job_id:05d}")) and p.suffix != ".prn"
+	]
 	assert matches, f"job {job_id} not found in {list(spool.iterdir())}"
 	return matches[0]
 
@@ -207,3 +249,82 @@ def test_pages_that_dont_exist(virtual, tmp_path):
 	make_pdf(pdf, 2)
 	with pytest.raises(jobs.RenderError, match="only 2 pages"):
 		jobs.prepare(pdf, parse_subject("#pages5-9").options, printer, tmp_path)
+
+
+# Printers that don't take PWG raster ---------------------------------------------------------
+
+
+def test_apple_raster_for_airprint_printers(urf_printer, tmp_path):
+	printer, spool = urf_printer
+	urf = described_as(
+		printer,
+		urf_supported=["V1.4", "CP1", "PQ3-4-5", "RS300-600", "SRGB24", "W8", "DM3"],
+		print_color_mode_supported=["auto", "color", "monochrome"],
+	)
+	assert urf.caps.page_format == "image/urf" and urf.caps.raster_dpi == 600
+	pdf = tmp_path / "doc.pdf"
+	make_pdf(pdf, 3)
+	result, _ = print_file(urf, tmp_path, pdf, "#double")
+	assert result.ok, result
+	assert (result.pages, result.sheets) == (3, 2)
+	pages = pwg.decode_urf(spooled(spool, result.job_id).read_bytes())
+	assert [bars(img) for _, img in pages] == [1, 2, 3]
+	# DM3 asks for the back of each sheet rotated, as the PWG printer above does.
+	assert [corner(img) for _, img in pages] == ["top-left", "bottom-right", "top-left"]
+	assert all(i["duplex"] == pwg.URF_LONG_EDGE and i["color_space"] == pwg.URF_SRGB for i, _ in pages)
+	assert all((i["dpi"], i["pages_in_file"], i["quality"]) == (600, 3, 4) for i, _ in pages)
+
+
+def test_apple_raster_greyscale_printer_as_it_describes_itself(urf_printer, tmp_path):
+	printer, spool = urf_printer
+	assert printer.caps.sends() == "Documents are sent as Apple raster (URF) at 600 dpi; photos as pages too."
+	assert printer.caps.sheet_back == "normal" and printer.caps.raster_types == {"sgray_8"}
+	pdf = tmp_path / "doc.pdf"
+	make_pdf(pdf, 3)
+	result, _ = print_file(printer, tmp_path, pdf, "#double #copies2")
+	assert result.ok, result
+	pages = pwg.decode_urf(spooled(spool, result.job_id).read_bytes())
+	assert [bars(img) for _, img in pages] == [1, 2, 3, 0, 1, 2, 3]
+	assert all(corner(img) == "top-left" for i, (_, img) in enumerate(pages) if i != 3)  # backs aren't turned
+	assert all(i["duplex"] == pwg.URF_LONG_EDGE and i["color_space"] == pwg.URF_SGRAY for i, _ in pages)
+
+
+def test_photo_goes_as_a_page_to_a_printer_without_jpeg(urf_printer, tmp_path):
+	printer, spool = urf_printer
+	urf = described_as(
+		printer, urf_supported=["V1.4", "RS600", "SRGB24", "W8", "DM1"], print_color_mode_supported=["color"]
+	)
+	photo = tmp_path / "photo.png"
+	Image.new("RGB", (1200, 800), (200, 30, 30)).save(photo)
+	result, item = print_file(urf, tmp_path, photo, "#double")
+	assert result.ok, result
+	assert item.describe() == "photo.png (picture)"
+	((info, img),) = pwg.decode_urf(spooled(spool, result.job_id).read_bytes())
+	assert info["duplex"] == pwg.URF_ONE_SIDED  # photos print on one side
+	assert img.shape[:2] == (6600, 5100)  # the whole letter page at 600 dpi
+	red, green, _ = img[3300, 2550]
+	assert red > 150 and green < 100  # the photo is in the middle
+	assert tuple(img[10, 10]) == (255, 255, 255)  # and the margin is white
+
+
+def test_pdf_for_printers_that_take_only_pdf(pdf_printer, tmp_path):
+	printer, spool = pdf_printer
+	assert printer.caps.page_format == "application/pdf"
+	pdf = tmp_path / "doc.pdf"
+	make_pdf(pdf, 3)
+	result, _ = print_file(printer, tmp_path, pdf, "#double #copies2")
+	assert result.ok, result
+	assert (result.pages, result.sheets) == (7, 4)
+	data = spooled(spool, result.job_id).read_bytes()
+	assert data.count(b"/Subtype /Image") == 4  # pages 1-3 and the blank back, each kept once
+	sent = pypdfium2.PdfDocument(data)
+	assert [sent[i].get_size() for i in range(len(sent))] == [(612, 792)] * 7
+	images = [sent[i].render(scale=60 / 72).to_numpy()[:, :, :3] for i in range(len(sent))]
+	assert [bars(img) for img in images] == [1, 2, 3, 0, 1, 2, 3]
+	# The printer turns the backs of sheets itself, so every page is the right way up.
+	assert all(corner(img) == "top-left" for i, img in enumerate(images) if i != 3)
+
+
+def test_pdf_printer_status_says_how_pages_go(pdf_printer):
+	printer, _ = pdf_printer
+	assert printer.caps.sends() == "Documents are sent as PDF at 600 dpi; photos as JPEGs."

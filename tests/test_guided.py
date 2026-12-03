@@ -47,7 +47,10 @@ class FakePrinter:
 
 	def __init__(self, uri):
 		self.uri = uri
-		self.caps = SimpleNamespace(name="Canon GX2000 series" if "canon" in uri else "Printer at " + uri)
+		self.caps = SimpleNamespace(
+			name="Canon GX2000 series" if "canon" in uri else "Printer at " + uri,
+			sends=lambda: "Documents are sent as PWG raster at 600 dpi; photos as JPEGs.",
+		)
 
 	def status(self):
 		return SimpleNamespace(summary=lambda: "State: idle\nProblems: none")

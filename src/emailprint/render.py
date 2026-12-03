@@ -1,7 +1,8 @@
 """Turning documents into printable pages.
 
 PDFs are rendered with PDFium (the engine in Chrome) into page images.
-Photos are prepared as JPEGs, which the printer scales itself.
+Photos are prepared as JPEGs, which the printer scales itself, or which become
+a page image for printers that don't take JPEGs.
 Plain text is drawn directly. Web pages go through a Chromium-family browser
 in headless mode, and Office documents through LibreOffice if it's installed;
 both of those produce a PDF.
@@ -202,6 +203,32 @@ def prepare_photo(path: Path, media: Media, dpi: int, gray: bool, borderless: bo
 		if len(out) <= 15 * 1024 * 1024 or quality <= 60:
 			return out
 		quality -= 10
+
+
+class PhotoPage:
+	"""A prepared photo as one page image, for printers that don't take JPEGs.
+	It's fitted to the printable area of `media`, as the printer would fit a JPEG."""
+
+	def __init__(self, jpeg: bytes, media: Media):
+		self.jpeg = jpeg
+		self.media = media
+
+	def __len__(self) -> int:
+		return 1
+
+	def close(self) -> None:
+		pass
+
+	def render(self, index: int, media: Media, dpi: int, channels: int) -> np.ndarray:
+		import io
+
+		with Image.open(io.BytesIO(self.jpeg)) as im:
+			photo = im.convert("RGB" if channels == 3 else "L")
+		left, top, right, bottom = self.media.printable_px(dpi)
+		fitted = ImageOps.contain(photo, (right - left, bottom - top), Image.Resampling.LANCZOS)
+		page = Image.new(photo.mode, media.size_px(dpi), "white")
+		page.paste(fitted, (left + (right - left - fitted.width) // 2, top + (bottom - top - fitted.height) // 2))
+		return _to_channels(np.asarray(page), channels)
 
 
 def _trim_to_shape(img: Image.Image, ratio: float) -> Image.Image:

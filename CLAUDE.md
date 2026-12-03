@@ -6,7 +6,10 @@ the design, the decisions already made, and the commands.
 ## Working here
 
 - Python 3.14 in `.venv`: `python -m venv .venv && .venv/bin/pip install -e '.[heic,test]'`.
-- Tests: `.venv/bin/pytest`. The printing tests use CUPS's `ippeveprinter`; the
+- Tests: `.venv/bin/pytest`. The printing tests use CUPS's `ippeveprinter`, run
+  with `-c true` so jobs finish at once (without a command it pretends to print
+  for 5 to 15 seconds a job). Started with an attributes file (`-a`) it lists URF
+  but refuses it, so the URF tests start one with `-f image/urf` instead. The
   engine tests run only when the web engine is installed.
 - Lint and format before committing: `.venv/bin/ruff check src tests && .venv/bin/ruff format src tests`
   (tabs, 120 columns).
@@ -60,8 +63,8 @@ the background on Linux, the guided setup in `guided.py`, the settings page in
 Linux first, then Windows and macOS. Agreed with the owner (2026-12-03), roughly
 in this order:
 
-1. More printers: send Apple's URF raster and PDF as well as PWG raster, so
-   printers that don't list PWG raster aren't turned away.
+1. Done 2026-12-03: printers that don't take PWG raster get Apple raster (URF)
+   or a PDF of the page images, and photos go as pages to printers without JPEG.
 2. Setup either way: a first-time setup in the browser alongside the terminal
    one, on every OS, both writing the same settings. Settings also changeable
    from the terminal, for computers without a screen (one setup step at a time,

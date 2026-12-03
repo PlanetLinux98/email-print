@@ -460,6 +460,7 @@ class App:
 			try:
 				printer = service.connect(cfg)
 				parts.append(_status(printer))
+				parts.append(paragraphs(printer.caps.sends()))
 				parts.append(form("/printer/identify", self.token, button("Flash its lights and beep", secondary=True)))
 			except (service.PrinterNotFound, ipp.IPPError) as err:
 				parts.append(paragraphs(f"It isn’t answering: {err}"))

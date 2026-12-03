@@ -4,19 +4,19 @@ command line and (later) the mailbox watcher."""
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import render
-from .options import COLOR, MONO, PrintOptions
-from .printer import JobResult, PageSource, Printer, ProgressFn, _quiet
+from .options import COLOR, MONO, SINGLE, PrintOptions
+from .printer import JPEG, NO_PAGE_FORMAT, JobResult, PageSource, Printer, ProgressFn, _quiet
 from .render import RenderError
 
 
 @dataclass
 class PrintItem:
 	name: str
-	source: PageSource | None = None  # documents
+	source: PageSource | None = None  # documents, and photos as a page for printers that don't take JPEGs
 	jpeg: bytes | None = None  # photos
 	borderless: bool = False  # a photo printed to the edges of the paper
 	indexes: list[int] = field(default_factory=list)
@@ -83,11 +83,15 @@ def prepare(
 	dpi = printer.caps.raster_dpi
 	kind = _kind(path)
 	if kind == "photo":
+		if JPEG not in printer.caps.formats and printer.caps.page_format is None:
+			raise RenderError(NO_PAGE_FORMAT)
 		borderless = printer.borderless(opts)
-		jpeg = render.prepare_photo(
-			path, printer.photo_media(opts), dpi, gray=opts.color == MONO, borderless=borderless
-		)
-		return PrintItem(name, jpeg=jpeg, borderless=borderless)
+		photo_media = printer.photo_media(opts)
+		jpeg = render.prepare_photo(path, photo_media, dpi, gray=opts.color == MONO, borderless=borderless)
+		page = render.PhotoPage(jpeg, photo_media)
+		return PrintItem(name, source=page, jpeg=jpeg, borderless=borderless, indexes=[0], total_pages=1)
+	if printer.caps.page_format is None:
+		raise RenderError(NO_PAGE_FORMAT)
 	if kind == "pdf":
 		source: PageSource = render.PdfDocument(path)
 	elif kind == "text":
@@ -117,6 +121,16 @@ def prepare(
 	return PrintItem(name, source=source, indexes=indexes, total_pages=total, missing=missing)
 
 
+def as_jpeg(printer: Printer, item: PrintItem) -> bool:
+	"""Whether this item goes to the printer as a JPEG, rather than as pages."""
+	return item.is_photo and JPEG in printer.caps.formats
+
+
+def page_options(item: PrintItem, opts: PrintOptions) -> PrintOptions:
+	"""The options for printing an item as pages: a photo is printed one-sided."""
+	return replace(opts, sides=SINGLE) if item.is_photo else opts
+
+
 def print_item(
 	printer: Printer,
 	item: PrintItem,
@@ -125,9 +139,9 @@ def print_item(
 	progress: ProgressFn = _quiet,
 	wait: bool = True,
 ) -> JobResult:
-	if item.is_photo:
+	if as_jpeg(printer, item):
 		return printer.print_jpeg(item.jpeg, opts, job_name, progress, wait)  # type: ignore[arg-type]
-	return printer.print_pages(item.source, item.indexes, opts, job_name, progress, wait)  # type: ignore[arg-type]
+	return printer.print_pages(item.source, item.indexes, page_options(item, opts), job_name, progress, wait)  # type: ignore[arg-type]
 
 
 def preview_pdf(

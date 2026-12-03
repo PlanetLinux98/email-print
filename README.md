@@ -17,9 +17,18 @@ Linux (phase 3), the guided setup (phase 4) and the settings page in the browser
   computer.
 - It finds the printer on the network by name, so it keeps working if the
   router gives the printer a new address.
-- Documents are sent as 600 dpi page images (PWG raster), the same thing a phone
-  sends with AirPrint, so prints look the same. Photos are sent as JPEGs and the
-  printer sizes them to the page.
+- Documents are sent as page images, at 600 dpi where the printer allows, the
+  same thing a phone sends with AirPrint, so prints look the same on any printer.
+  The format is the first of these the printer takes:
+  1. PWG raster, which IPP Everywhere and Mopria printers take;
+  2. Apple raster (URF), which AirPrint printers take;
+  3. PDF: for printers that take neither, a PDF of the same page images, each
+     compressed whichever way is smaller (losslessly for text, as a JPEG for
+     photos).
+- Photos are sent as JPEGs, which the printer sizes to the page, or as a page
+  image to printers that don't take JPEGs.
+- `email-print status`, setup and the settings page's Printer page say which
+  format a printer gets.
 - Every job is followed until the printer says it's done, and printer problems
   (out of paper, jams, ink) are reported in plain language.
 
@@ -232,7 +241,8 @@ by your account. The program's records (which emails it handled, emails waiting
 for approval) are in `~/.local/state/email-print`.
 
 `--save FOLDER` on `print` and `test-page` writes the job to a file instead of
-printing it.
+printing it, in the format the printer takes (`.pwg`, `.urf` or `.pdf`, or `.jpg`
+for a photo).
 
 ## Running in the background
 
