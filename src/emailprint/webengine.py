@@ -3,16 +3,26 @@ Chrome ("chrome-headless-shell", from Chrome for Testing).
 
 It's a separate, optional download kept in the program's own folder. It isn't a
 browser anyone uses, and it doesn't touch any browser on the computer.
+
+Its sandbox, which keeps each email's page apart from the rest of the computer,
+is built on user namespaces. Ubuntu 23.10 and newer let a program use them only
+if an AppArmor profile allows it, and Ubuntu's profiles are for the browsers it
+knows, so the engine stops at once ("No usable sandbox!"). The fix is a profile
+for the engine's own program, as Chromium's documentation describes
+(docs/security/apparmor-userns-restrictions.md), rather than turning Ubuntu's
+setting off for the whole computer or the engine's sandbox off.
 """
 
 from __future__ import annotations
 
 import base64
 import contextlib
+import getpass
 import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -24,6 +34,10 @@ from pathlib import Path
 from . import config
 
 VERSIONS_URL = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json"
+# Whether only programs with an AppArmor profile that allows it may use user namespaces.
+RESTRICTION = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+PROFILES = Path("/etc/apparmor.d")
+NO_SANDBOX = "No usable sandbox"
 
 
 class EngineError(Exception):
@@ -157,3 +171,135 @@ def remove() -> bool:
 		shutil.rmtree(folder())
 		return True
 	return False
+
+
+# Checking it works, and Ubuntu's restriction --------------------------------
+
+_checked: dict[tuple, str | None] = {}
+
+
+def check(fresh: bool = False) -> str | None:
+	"""Lay out a small page with the installed engine. None if it works (or isn't
+	installed), else what the engine said, or what went wrong. The answer is kept
+	for each engine and profile, so the settings page asks once, unless fresh."""
+	exe = installed_path()
+	if not exe:
+		return None
+	key = (exe, _profile_stamp())
+	if fresh or key not in _checked:
+		_checked[key] = _try(exe)
+	return _checked[key]
+
+
+def _try(exe: str) -> str | None:
+	from . import render
+
+	with tempfile.TemporaryDirectory(prefix="email-print-check-") as tmp:
+		page = Path(tmp) / "check.html"
+		page.write_text("<!DOCTYPE html><title>Check</title><p>email-print</p>", encoding="utf-8")
+		try:
+			render.html_to_pdf(page, Path(tmp) / "check.pdf", exe, offline=True)
+		except render.RenderError as e:
+			said = [note.removeprefix("The web engine said:\n") for note in getattr(e, "__notes__", ())]
+			return "\n".join(said) or str(e)
+	return None
+
+
+def sandbox_blocked(said: str | None) -> bool:
+	"""Whether what the engine said is that it can't start its sandbox."""
+	return bool(said) and NO_SANDBOX in said
+
+
+def restricted() -> bool:
+	"""Whether this computer lets only programs with an AppArmor profile use user
+	namespaces (Ubuntu 23.10 and newer)."""
+	try:
+		return RESTRICTION.read_text().strip() == "1"
+	except OSError:
+		return False
+
+
+def can_add_profile() -> bool:
+	"""Whether a profile would let the engine start its sandbox here: Ubuntu's
+	restriction is what stops it, and AppArmor's tools are installed."""
+	return (
+		platform.system() == "Linux"
+		and restricted()
+		and PROFILES.is_dir()
+		and any(shutil.which(p) for p in ("apparmor_parser", "/usr/sbin/apparmor_parser", "/sbin/apparmor_parser"))
+		and profile_text() is not None
+	)
+
+
+def needs_profile() -> bool:
+	"""Whether the installed engine can't start its sandbox, and a profile would fix
+	that. Quick everywhere but where Ubuntu's restriction is on."""
+	return restricted() and sandbox_blocked(check()) and can_add_profile()
+
+
+def profile_name() -> str:
+	"""One for each person, since the engine is in each person's own folder."""
+	return "email-print-web-engine-" + re.sub(r"[^A-Za-z0-9_.-]", "_", getpass.getuser())
+
+
+def profile_path() -> Path:
+	return PROFILES / profile_name()
+
+
+def _profile_stamp() -> int | None:
+	try:
+		return profile_path().stat().st_mtime_ns
+	except OSError:
+		return None
+
+
+# Characters with a meaning in AppArmor's paths, which a folder's name would need escaped.
+_AWKWARD = re.compile(r'[*?\[\]{}^\\"#,\x00-\x1f\x7f]')
+
+
+def profile_text() -> str | None:
+	"""The AppArmor profile that lets this person's web engine use user namespaces
+	for its sandbox, and nothing more: it matches only the engine's program, with
+	any version, and leaves it unconfined, as it is without a profile. None if the
+	folder's name has characters a profile can't take as they are."""
+	name, place = platform_name(), str(folder().resolve())
+	if not name or _AWKWARD.search(place):
+		return None
+	pattern = f"{place}/*/chrome-headless-shell-{name}/{_exe_name()}"
+	path, profile = profile_path(), profile_name()
+	return (
+		"# Lets email-print's web engine, which lays out formatted emails, start its sandbox.\n"
+		"# The sandbox is built on user namespaces, which Ubuntu lets a program use only if\n"
+		"# an AppArmor profile allows it. This one allows that, for the engine's program alone.\n"
+		"# Added by email-print. To remove it:\n"
+		f"#   sudo apparmor_parser -R {path}; sudo rm {path}\n"
+		"\n"
+		"abi <abi/4.0>,\n"
+		"include <tunables/global>\n"
+		"\n"
+		f'profile {profile} "{pattern}" flags=(unconfined) {{\n'
+		"  userns,\n"
+		"\n"
+		"  # Site-specific additions and overrides. See local/README for details.\n"
+		f"  include if exists <local/{profile}>\n"
+		"}\n"
+	)
+
+
+def _sudo() -> list[str]:
+	return [] if os.geteuid() == 0 else ["sudo"]
+
+
+def add_profile_commands(source: Path) -> list[list[str]]:
+	"""The commands that put the profile (saved in source) in place and load it."""
+	path = str(profile_path())
+	return [
+		[*_sudo(), "install", "-m", "644", str(source), path],
+		[*_sudo(), "apparmor_parser", "-r", path],
+	]
+
+
+def remove_profile_commands() -> list[list[str]]:
+	"""The commands that unload the profile and remove it."""
+	path = str(profile_path())
+	return [[*_sudo(), "apparmor_parser", "-R", path], [*_sudo(), "rm", "-f", path]]

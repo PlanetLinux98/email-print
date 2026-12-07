@@ -57,15 +57,24 @@ in this order:
    the pending publisher added first (project email-print, owner PlanetLinux98,
    repository email-print, workflow publish.yml, environment pypi). The name
    stays email-print: "ePrint" is HP's trademark, so not in the name.
-   Found when publishing (2026-12-03), and not fixed yet: Ubuntu 23.10 and newer
-   (and GitHub's Ubuntu machines) block the user namespaces Chrome's sandbox
-   needs, for programs without an AppArmor profile
-   (`kernel.apparmor_restrict_unprivileged_userns = 1`). The downloaded web
-   engine then crashes ("No usable sandbox!"), so formatted emails print as plain
-   text, with Chrome's FATAL line in the watcher's log. `tests.yml` lifts the
-   restriction so the engine tests run. The fix to make: setup notices it and
-   offers an AppArmor profile for the engine (with sudo, showing the command
-   first, as for LibreOffice), rather than turning Chrome's sandbox off.
+   Found when publishing (2026-12-03): Ubuntu 23.10 and newer (and GitHub's
+   Ubuntu machines) block the user namespaces Chrome's sandbox needs, for
+   programs without an AppArmor profile
+   (`kernel.apparmor_restrict_unprivileged_userns = 1`), so the downloaded web
+   engine stopped at once ("No usable sandbox!") and formatted emails printed
+   as plain text. Fixed 2026-12-07, after weighing the alternatives (README,
+   "How printing works", says why): setup checks the engine lays out a page,
+   and on Ubuntu shows and offers an AppArmor profile for the engine's program
+   alone, `/etc/apparmor.d/email-print-web-engine-USER`, added with sudo
+   (`webengine.py`, `guided.engine_works`); `email-print web-engine --fix` does
+   the same later, and the pages show that command. Not chosen: turning the
+   setting off, `--no-sandbox`, the old setuid sandbox (not in the headless
+   download, and being retired), or a root-owned engine folder (sudo for every
+   engine update). The `web-engine` job in `tests.yml` tries it on real Ubuntu
+   with the restriction left on; the test matrix still lifts the restriction,
+   for the runner's own `/usr/bin/chromium`, which has no profile. Complete
+   uninstalling (item 5) should remove the profile too: `web-engine --remove`
+   offers to.
 4. Windows and macOS: their own service managers (Task Scheduler or a Windows
    service; launchd), behind `background.manager()`. The watcher's one-at-a-time
    lock uses `fcntl`, so Windows needs its own lock too. Setup's LibreOffice

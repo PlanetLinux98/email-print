@@ -5,6 +5,7 @@ stand-ins, so nothing is printed, sent or installed.
 """
 
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -106,6 +107,14 @@ def world(tmp_path, monkeypatch):
 		return "/engine"
 
 	monkeypatch.setattr(webengine, "install", install_engine)
+	# What the engine says when it's checked, in turn; nothing means it works.
+	w.engine_said = []
+	monkeypatch.setattr(webengine, "check", lambda fresh=False: w.engine_said.pop(0) if w.engine_said else None)
+	w.can_add_profile = True
+	monkeypatch.setattr(webengine, "can_add_profile", lambda: w.can_add_profile)
+	monkeypatch.setenv("EMAIL_PRINT_DATA", str(tmp_path / "data"))
+	monkeypatch.setattr(webengine, "PROFILES", tmp_path / "apparmor.d")
+	monkeypatch.setattr(webengine.getpass, "getuser", lambda: "sam")
 	monkeypatch.setattr(render, "find_browser", lambda configured=None: None)
 	monkeypatch.setattr(render, "find_office", lambda configured=None: w.office)
 	monkeypatch.setattr(guided, "office_install_command", lambda: LIBREOFFICE)
@@ -277,6 +286,169 @@ def test_extras_declined(world, monkeypatch, capsys):
 	assert f"To install it later: {' '.join(LIBREOFFICE)}" in out
 	assert world.engine_installs == 0
 	assert world.commands == []
+
+
+NO_SANDBOX = "[1:1:1203/225106.2:FATAL:zygote_host_impl_linux.cc(132)] No usable sandbox!"
+
+
+def test_the_engine_s_sandbox_profile_is_shown_and_added(world, monkeypatch, capsys):
+	world.engine = "131.0"
+	world.office = "/usr/bin/soffice"
+	world.engine_said = [NO_SANDBOX]  # then it works
+	terminal = Terminal(monkeypatch, [""])
+	guided.extras_step(config.Config(), print)
+	out = capsys.readouterr().out
+	assert "this computer stops it starting its sandbox" in out
+	assert 'profile email-print-web-engine-sam "' in out and "userns," in out  # the profile, shown first
+	assert terminal.prompts == ["Run them now? They ask for your administrator password [Y/n]: "]
+	profile = str(webengine.PROFILES / "email-print-web-engine-sam")
+	(install, load) = world.commands
+	assert install[:4] == ["sudo", "install", "-m", "644"] and install[-1] == profile
+	assert load == ["sudo", "apparmor_parser", "-r", profile]
+	assert f"    sudo apparmor_parser -r {profile}" in out
+	assert "Added: the web engine starts its sandbox now" in out
+	assert "Formatted emails: the web engine is installed (version 131.0), so they print as they look." in out
+
+
+def test_the_profile_shown_is_the_one_added(world, monkeypatch):
+	world.engine = "131.0"
+	world.office = "/usr/bin/soffice"
+	world.engine_said = [NO_SANDBOX]
+	added = []
+	monkeypatch.setattr(
+		guided,
+		"run_command",
+		lambda command: command[1] == "install" and added.append(Path(command[-2]).read_text()) or 0,
+	)
+	Terminal(monkeypatch, ["y"])
+	guided.extras_step(config.Config(), print)
+	assert added[0] == webengine.profile_text()
+
+
+def test_the_profile_declined(world, monkeypatch, capsys):
+	world.engine = "131.0"
+	world.office = "/usr/bin/soffice"
+	world.engine_said = [NO_SANDBOX]
+	Terminal(monkeypatch, ["n"])
+	guided.extras_step(config.Config(), print)
+	out = capsys.readouterr().out
+	assert "To add it later: email-print web-engine --fix" in out
+	assert "so they print as they look" not in out
+	assert world.commands == []
+
+
+def test_the_profile_isnt_added_without_someone_at_the_terminal(world, monkeypatch, capsys):
+	world.engine = "131.0"
+	world.office = "/usr/bin/soffice"
+	world.engine_said = [NO_SANDBOX]
+	monkeypatch.setattr(guided, "terminal", lambda: False)
+	Terminal(monkeypatch, [])  # nothing asked
+	guided.extras_step(config.Config(), print)
+	assert "To fix it, run this in a terminal: email-print web-engine --fix" in capsys.readouterr().out
+	assert world.commands == []
+
+
+def test_when_the_profile_doesnt_help(world, monkeypatch, capsys):
+	world.engine = "131.0"
+	world.office = "/usr/bin/soffice"
+	world.engine_said = [NO_SANDBOX, NO_SANDBOX]
+	Terminal(monkeypatch, ["y"])
+	guided.extras_step(config.Config(), print)
+	out = capsys.readouterr().out
+	assert "The profile is added, but the web engine still doesn't lay out a page. It said:" in out
+	assert "No usable sandbox!" in out.split("still doesn't")[1]
+
+
+def test_when_the_profile_isnt_added(world, monkeypatch, capsys):
+	world.engine = "131.0"
+	world.office = "/usr/bin/soffice"
+	world.engine_said = [NO_SANDBOX]
+	world.command_result = 1
+	Terminal(monkeypatch, ["y"])
+	guided.extras_step(config.Config(), print)
+	out = capsys.readouterr().out
+	assert "The profile wasn't added. To try again: email-print web-engine --fix" in out
+	assert len(world.commands) == 1  # it stops at the first that fails
+
+
+def test_no_profile_offered_where_it_wouldnt_help(world, monkeypatch, capsys):
+	"""Namespaces turned off some other way: a profile can't fix that, so it says what the engine said."""
+	world.engine = "131.0"
+	world.office = "/usr/bin/soffice"
+	world.engine_said = [NO_SANDBOX]
+	world.can_add_profile = False
+	Terminal(monkeypatch, [])
+	guided.extras_step(config.Config(), print)
+	out = capsys.readouterr().out
+	assert "this computer doesn't let programs use" in out and "No usable sandbox!" in out
+	assert "--fix" not in out and world.commands == []
+
+
+def test_an_engine_that_fails_for_another_reason(world, monkeypatch, capsys):
+	world.engine = "131.0"
+	world.office = "/usr/bin/soffice"
+	world.engine_said = ["error while loading shared libraries: libnss3.so"]
+	Terminal(monkeypatch, [])
+	guided.extras_step(config.Config(), print)
+	out = capsys.readouterr().out
+	assert "it didn't lay out a test page" in out and "libnss3.so" in out
+	assert world.commands == []
+
+
+def test_a_newly_installed_engine_is_checked(world, monkeypatch, capsys):
+	world.office = "/usr/bin/soffice"
+	world.engine_said = [NO_SANDBOX]
+	Terminal(monkeypatch, ["", "n"])  # yes, download it; no profile for now
+	guided.extras_step(config.Config(), print)
+	out = capsys.readouterr().out
+	assert world.engine_installs == 1
+	assert "this computer stops it starting its sandbox" in out and "Installed." not in out
+
+
+def test_web_engine_fix(world, monkeypatch, capsys):
+	world.engine = "131.0"
+	world.engine_said = [NO_SANDBOX]
+	Terminal(monkeypatch, ["y"])
+	assert cli.main(["web-engine", "--fix"]) == 0
+	assert "The web engine works (version 131.0)" in capsys.readouterr().out
+	assert len(world.commands) == 2
+	assert cli.main(["web-engine", "--fix"]) == 0  # nothing to do the second time
+	assert len(world.commands) == 2
+
+
+def test_web_engine_fix_without_the_engine(world, capsys):
+	assert cli.main(["web-engine", "--fix"]) == 1
+	assert "To install it: email-print web-engine --install" in capsys.readouterr().out
+
+
+def test_web_engine_status_says_when_it_doesnt_work(world, capsys):
+	world.engine = "131.0"
+	world.engine_said = [NO_SANDBOX]
+	assert cli.main(["web-engine"]) == 1
+	out = capsys.readouterr().out
+	assert "but it doesn't work" in out and "email-print web-engine --fix" in out
+	assert cli.main(["web-engine"]) == 0
+	assert "Formatted emails print as they look on screen." in capsys.readouterr().out
+
+
+def test_removing_the_engine_offers_to_remove_its_profile(world, monkeypatch, capsys):
+	webengine.PROFILES.mkdir()
+	webengine.profile_path().write_text("profile")
+	monkeypatch.setattr(webengine, "remove", lambda: True)
+
+	def run_command(command):
+		world.commands.append(command)
+		if command[1] == "rm":
+			webengine.profile_path().unlink()
+		return 0
+
+	monkeypatch.setattr(guided, "run_command", run_command)
+	terminal = Terminal(monkeypatch, [""])
+	assert cli.main(["web-engine", "--remove"]) == 0
+	out = capsys.readouterr().out
+	assert "Removed the web engine." in out and "Removed the profile." in out
+	assert "sudo apparmor_parser -R" in terminal.prompts[0]
+	assert [c[:3] for c in world.commands] == [["sudo", "apparmor_parser", "-R"], ["sudo", "rm", "-f"]]
 
 
 def test_libreoffice_isnt_installed_without_someone_at_the_terminal(world, monkeypatch, capsys):

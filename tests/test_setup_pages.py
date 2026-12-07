@@ -80,6 +80,8 @@ def blank(tmp_path, monkeypatch):
 	monkeypatch.setattr(gmail, "Outbox", Outbox)
 	monkeypatch.setattr(webengine, "installed_version", lambda: w.engine)
 	monkeypatch.setattr(webengine, "install", lambda progress: setattr(w, "engine", "131.0"))
+	w.needs_profile = False
+	monkeypatch.setattr(webengine, "needs_profile", lambda: w.needs_profile)
 	monkeypatch.setattr(render, "find_browser", lambda configured=None: None)
 	monkeypatch.setattr(render, "find_office", lambda configured=None: None)
 	monkeypatch.setattr(guided, "office_install_command", lambda: ["sudo", "pacman", "-S", "libreoffice-fresh"])
@@ -239,6 +241,20 @@ def installed(w, show):
 	w.mgr.unit_dir.mkdir(parents=True)
 	w.mgr.unit_path.write_text("")
 	w.show = show
+
+
+def test_an_engine_that_needs_its_profile_says_what_to_run(blank):
+	"""The page doesn't run sudo: the terminal command shows the profile and asks."""
+	b = blank.browser
+	blank.needs_profile = True
+	r = follow(b, b.post("/setup/web-engine"))
+	assert "Installed the web engine. It needs one more step: see below." in r.text
+	assert "this computer stops it starting its sandbox" in r.text
+	assert "<p><code>email-print web-engine --fix</code></p>" in r.text
+	blank.needs_profile = False
+	page = b.get("/setup/extras").text
+	assert "The web engine is installed (version 131.0), so they print as they look." in page
+	assert "web-engine --fix" not in page
 
 
 def test_with_the_service_running_the_background_step_just_says_so(blank):

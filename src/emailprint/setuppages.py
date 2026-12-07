@@ -56,6 +56,22 @@ def _printer_chosen(cfg: config.Config) -> bool:
 	return bool(cfg.printer.name or cfg.printer.uri)
 
 
+def sandbox_note() -> str:
+	"""The web engine can't start its sandbox until Ubuntu's AppArmor allows it; the
+	page doesn't run sudo, so it says what to run in a terminal."""
+	return (
+		paragraphs(
+			"The web engine is installed, but this computer stops it starting its sandbox, which keeps each "
+			"email’s page apart from the rest of the computer. Until that’s fixed, formatted emails print as "
+			"plain text.",
+			"Ubuntu lets a program start a sandbox like this only if an AppArmor profile allows it. To add one "
+			"for the web engine, run this in a terminal. It shows the profile and the commands before asking "
+			"for your administrator password:",
+		)
+		+ "<p><code>email-print web-engine --fix</code></p>"
+	)
+
+
 class SetupPages:
 	"""The setup steps, as methods of the page (web.App)."""
 
@@ -220,7 +236,12 @@ class SetupPages:
 		cfg = config.load()
 		parts = ["<h2>Formatted emails</h2>"]
 		if version := webengine.installed_version():
-			parts.append(paragraphs(f"The web engine is installed (version {version}), so they print as they look."))
+			if webengine.needs_profile():
+				parts.append(sandbox_note())
+			else:
+				parts.append(
+					paragraphs(f"The web engine is installed (version {version}), so they print as they look.")
+				)
 		elif other := render.find_browser(cfg.tools.browser or None):
 			parts.append(paragraphs(f"They’re laid out with {other}, so they print as they look."))
 		else:
@@ -252,6 +273,10 @@ class SetupPages:
 			webengine.install(lambda _: None)
 		except (webengine.EngineError, OSError) as err:
 			return self._done("/setup/extras", f"Couldn’t install the web engine: {err}", "problem")
+		if webengine.needs_profile():
+			return self._done(
+				"/setup/extras", "Installed the web engine. It needs one more step: see below.", "problem"
+			)
 		return self._done("/setup/extras", "Installed the web engine: formatted emails print as they look.")
 
 	# 6. Running in the background

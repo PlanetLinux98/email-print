@@ -17,7 +17,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from emailprint import background, config, credentials, discovery, gmail, pages, processor, service, web
+from emailprint import background, config, credentials, discovery, gmail, pages, processor, service, web, webengine
 from emailprint.printer import PrinterStatus, Supply
 from emailprint.processor import PRINTED, WAITING
 from emailprint.state import State
@@ -412,6 +412,17 @@ def test_background_page(page, monkeypatch, tmp_path):
 	assert "<p>Running in the background.</p>" in text
 	assert "It starts with the computer, even when nobody&#x27;s signed in." in text
 	assert "Watching for email to print." in text
+
+
+def test_background_page_says_when_the_engine_needs_its_profile(page, monkeypatch):
+	monkeypatch.setattr(webengine, "installed_version", lambda: "131.0")
+	monkeypatch.setattr(webengine, "needs_profile", lambda: True)
+	text = page.browser.get("/background").text
+	assert "this computer stops it starting its sandbox" in text
+	assert "<p><code>email-print web-engine --fix</code></p>" in text
+	assert "the web engine is installed (version 131.0)." not in text
+	monkeypatch.setattr(webengine, "needs_profile", lambda: False)
+	assert "Formatted emails: the web engine is installed (version 131.0).</p>" in page.browser.get("/background").text
 
 
 # Every page

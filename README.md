@@ -27,9 +27,9 @@ email-print setup
 Setup goes through everything, in the browser or the terminal, and can set it
 running in the background so it starts with the computer.
 
-Known problem: on Ubuntu 23.10 and newer, formatted emails print as plain text
-for now. Ubuntu stops the web engine from starting its sandbox unless it has an
-AppArmor profile, which setup doesn't add yet.
+On Ubuntu 23.10 and newer, the web engine for formatted emails also needs an
+AppArmor profile before its sandbox starts: setup shows it and offers to add it
+(with sudo), or later, `email-print web-engine --fix`.
 
 To upgrade (the second line restarts the background service on the new
 version, if it runs in the background):
@@ -43,12 +43,15 @@ To remove it completely:
 
 ```
 email-print service remove
+email-print web-engine --remove
 pipx uninstall email-print
 rm -r ~/.config/email-print ~/.local/state/email-print ~/.local/share/email-print
 ```
 
-The last line deletes the settings (and the saved app password), the program's
-records and the web engine. The printer's Gmail account isn't touched.
+The second line removes the web engine, and offers to remove its AppArmor
+profile if setup added one. The last line deletes the settings (and the saved
+app password) and the program's records. The printer's Gmail account isn't
+touched.
 
 ## How printing works
 
@@ -139,7 +142,18 @@ Every default has its own option word, so options still work if you change them.
   tags and styles, every picture is put inside the page (pictures from the web
   are fetched only from public addresses, with size limits), and the page
   carries a policy that forbids scripts, frames and loading anything. The engine
-  itself runs with no network. Without the engine, the plain-text version prints.
+  itself runs with no network, and in Chrome's sandbox. Without the engine, the
+  plain-text version prints.
+- The sandbox is built on user namespaces, which Ubuntu 23.10 and newer let a
+  program use only if an AppArmor profile allows it. Rather than turn that off
+  for the whole computer, or run the engine without its sandbox, setup adds a
+  profile, `/etc/apparmor.d/email-print-web-engine-USER`, that allows it for the
+  engine's program alone (as Chromium's documentation describes), after showing
+  it and the commands. The engine is otherwise unconfined, as without a profile.
+  The cost: anything running as you could put a program where the engine goes
+  and use namespaces too. A profile for an engine kept in a folder only an
+  administrator can change would avoid that, but every update of the engine
+  would then need the administrator password.
 
 ## What happens to each email
 
@@ -202,9 +216,11 @@ loses nothing.
 3. **The printer's mailbox**: its Gmail address and an app password (with where
    to make one), checked with Gmail.
 4. **Who can print**, your own address, and how long to keep emails.
-5. **Optional extras**: offers to download the web engine (for formatted emails)
-   and to install LibreOffice (for Word, Excel and PowerPoint files) with this
-   computer's package manager, which asks for the administrator password.
+5. **Optional extras**: offers to download the web engine (for formatted emails),
+   and checks it lays out a page; on Ubuntu it offers the AppArmor profile the
+   engine's sandbox needs. It offers to install LibreOffice (for Word, Excel and
+   PowerPoint files) with this computer's package manager. Both ask for the
+   administrator password, and show the commands first.
 6. **Running in the background**: offers to install the service, or restarts it
    so it uses the new settings.
 
@@ -215,8 +231,9 @@ In the browser, setup is part of the settings page, at `/setup`, and the
 settings page starts there while nothing is set up. Until the background service
 runs, the terminal window shows the page; once step 6 sets the service up, the
 service shows the page from then on and the window is done. The extras step
-downloads the web engine from the page, and shows the command that installs
-LibreOffice, to run in a terminal since it asks for the administrator password.
+downloads the web engine from the page, and shows the commands that install
+LibreOffice and add the engine's AppArmor profile, to run in a terminal since
+they ask for the administrator password.
 
 For a computer without a screen, or to change one thing:
 
@@ -299,6 +316,8 @@ email-print tidy                     # how many old emails would go to Gmail's T
 email-print preview message.eml      # what an email would print, and the reply
 email-print preview message.eml --save out   # also keep the reply's preview.pdf
 email-print web-engine --install     # download the engine for formatted emails
+email-print web-engine               # is it installed, and does it work
+email-print web-engine --fix         # on Ubuntu, add the profile its sandbox needs
 ```
 
 The app password is kept in `~/.config/email-print/app-password`, readable only

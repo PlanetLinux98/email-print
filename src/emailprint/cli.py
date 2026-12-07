@@ -387,6 +387,7 @@ def cmd_preview(args: argparse.Namespace) -> int:
 def cmd_web_engine(args: argparse.Namespace) -> int:
 	if args.remove:
 		say("Removed the web engine." if webengine.remove() else "The web engine isn't installed.")
+		guided.offer_to_remove_profile(say)
 		return 0
 	if args.install:
 		try:
@@ -395,11 +396,28 @@ def cmd_web_engine(args: argparse.Namespace) -> int:
 			say(f"Couldn't install the web engine: {e}")
 			return 1
 		say(f"Installed: {path}")
+		if not guided.engine_works(say):
+			return 1
 		say("Formatted emails will now print as they look on screen.")
 		return 0
 	version = webengine.installed_version()
+	if args.fix:
+		if not version:
+			say("The web engine isn't installed. To install it: email-print web-engine --install")
+			return 1
+		if not guided.engine_works(say):
+			return 1
+		say(f"The web engine works (version {version}). Formatted emails print as they look on screen.")
+		return 0
 	other = render.find_browser(config.load().tools.browser or None)
 	if version:
+		if said := webengine.check():
+			say(f"The web engine is installed (version {version}), but it doesn't work, so formatted emails")
+			say("print as plain text. What went wrong:")
+			say(said)
+			if webengine.sandbox_blocked(said) and webengine.can_add_profile():
+				say("To fix it: email-print web-engine --fix")
+			return 1
 		say(f"The web engine is installed (version {version}). Formatted emails print as they look on screen.")
 	elif other:
 		say(f"Using {other} to lay out formatted emails.")
@@ -483,6 +501,11 @@ def main(argv: list[str] | None = None) -> int:
 	group = p.add_mutually_exclusive_group()
 	group.add_argument("--install", action="store_true", help="download and install it, or update it")
 	group.add_argument("--remove", action="store_true", help="remove it")
+	group.add_argument(
+		"--fix",
+		action="store_true",
+		help="check it works, and on Ubuntu add the AppArmor profile its sandbox needs (asking first)",
+	)
 	p.set_defaults(func=cmd_web_engine)
 	p = sub.add_parser("preview", help="show what a saved email (.eml) would print and the reply it would get")
 	p.add_argument("file")

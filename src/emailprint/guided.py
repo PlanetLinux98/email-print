@@ -21,11 +21,14 @@ import contextvars
 import getpass
 import os
 import platform
+import shlex
 import shutil
 import smtplib
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
+from pathlib import Path
 
 from . import background, config, credentials, discovery, gmail, ipp, processor, render, service, watcher, webengine
 from .options import MONO, SINGLE, help_text
@@ -274,10 +277,80 @@ def run_command(command: list[str]) -> int:
 		return 127
 
 
+def engine_works(say: Say) -> bool:
+	"""Check the installed web engine lays out a page. If it can't start its sandbox
+	because of Ubuntu's restriction, show the AppArmor profile that fixes that and
+	offer to add it. Says nothing if it works."""
+	said = webengine.check(fresh=True)
+	if not said:
+		return True
+	if not webengine.sandbox_blocked(said):
+		say("Formatted emails: the web engine is installed, but it didn't lay out a test page,")
+		say("so they print as plain text. What went wrong:")
+		say(said)
+		return False
+	say("Formatted emails: the web engine is installed, but this computer stops it starting its sandbox,")
+	say("which keeps each email's page apart from the rest of the computer. Until that's fixed,")
+	say("they print as plain text.")
+	if not webengine.can_add_profile():
+		say("The sandbox needs user namespaces, which this computer doesn't let programs use. It said:")
+		say(said)
+		return False
+	if not terminal():
+		say("To fix it, run this in a terminal: email-print web-engine --fix")
+		return False
+	text = webengine.profile_text() or ""
+	say("Ubuntu lets a program use user namespaces, which the sandbox is built on, only if an")
+	say("AppArmor profile allows it. This one allows it for the web engine in your folder and")
+	say(f"nothing else. It would be saved as {webengine.profile_path()}:")
+	say("")
+	for line in text.splitlines():
+		say(f"    {line}" if line else "")
+	say("")
+	with tempfile.TemporaryDirectory(prefix="email-print-") as tmp:
+		source = Path(tmp) / webengine.profile_name()
+		source.write_text(text, encoding="utf-8")
+		source.chmod(0o644)
+		commands = webengine.add_profile_commands(source)
+		say("Adding it takes these commands:")
+		for command in commands:
+			say(f"    {shlex.join(command)}")
+		if not yes(say, "Run them now? They ask for your administrator password"):
+			say("To add it later: email-print web-engine --fix")
+			return False
+		ok = all(run_command(command) == 0 for command in commands)
+	if not ok:
+		say("The profile wasn't added. To try again: email-print web-engine --fix")
+		return False
+	if said := webengine.check(fresh=True):
+		say("The profile is added, but the web engine still doesn't lay out a page. It said:")
+		say(said)
+		return False
+	say("Added: the web engine starts its sandbox now, so formatted emails print as they look.")
+	return True
+
+
+def offer_to_remove_profile(say: Say) -> None:
+	"""After the web engine is removed, its AppArmor profile isn't needed."""
+	if not webengine.profile_path().exists():
+		return
+	commands = webengine.remove_profile_commands()
+	say(f"Its AppArmor profile, {webengine.profile_path()}, isn't needed any more.")
+	if terminal() and yes(say, f"Remove it now with: {'; '.join(map(shlex.join, commands))}?"):
+		for command in commands:
+			run_command(command)
+		if not webengine.profile_path().exists():
+			say("Removed the profile.")
+			return
+		say("The profile wasn't removed.")
+	say(f"To remove it: {'; '.join(map(shlex.join, commands))}")
+
+
 def extras_step(cfg: config.Config, say: Say) -> None:
 	heading(say, 5, "optional extras")
 	if version := webengine.installed_version():
-		say(f"Formatted emails: the web engine is installed (version {version}), so they print as they look.")
+		if engine_works(say):
+			say(f"Formatted emails: the web engine is installed (version {version}), so they print as they look.")
 	elif other := render.find_browser(cfg.tools.browser or None):
 		say(f"Formatted emails: laid out with {other}.")
 	else:
@@ -285,9 +358,11 @@ def extras_step(cfg: config.Config, say: Say) -> None:
 		if yes(say, "Download and install it now? It's about 130 MB"):
 			try:
 				webengine.install(say)
-				say("Installed. Formatted emails will print as they look on screen.")
 			except (webengine.EngineError, OSError) as e:
 				say(f"Couldn't install it: {e}. To try again later: email-print web-engine --install")
+			else:
+				if engine_works(say):
+					say("Installed. Formatted emails will print as they look on screen.")
 		else:
 			say("To install it later: email-print web-engine --install")
 

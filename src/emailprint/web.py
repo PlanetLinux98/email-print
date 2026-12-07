@@ -68,7 +68,7 @@ from .pages import (
 	textarea,
 )
 from .printer import Printer
-from .setuppages import SetupPages
+from .setuppages import SetupPages, sandbox_note
 from .state import State
 from .watcher import AlreadyRunning, NotSetUp, StopWhenIdle, make_processor, one_watcher
 
@@ -728,11 +728,18 @@ class App(SetupPages):
 				parts.append(f'<h2>Recent messages</h2><p>Newest first.</p><ul class="log">{items}</ul>')
 		parts.append("<h2>Extras</h2>")
 		version = webengine.installed_version()
+		if version and webengine.needs_profile():
+			parts.append(sandbox_note())
+		elif version:
+			parts.append(paragraphs(f"Formatted emails: the web engine is installed (version {version})."))
+		else:
+			parts.append(
+				paragraphs(
+					"Formatted emails print as plain text. To print them as they look: email-print web-engine --install"
+				)
+			)
 		parts.append(
 			paragraphs(
-				f"Formatted emails: the web engine is installed (version {version})."
-				if version
-				else "Formatted emails print as plain text. To print them as they look: email-print web-engine --install",
 				"Word, Excel and PowerPoint files: LibreOffice is installed."
 				if render.find_office(cfg.tools.office or None)
 				else "Word, Excel and PowerPoint files need LibreOffice. To install it: email-print setup",

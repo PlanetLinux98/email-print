@@ -25,7 +25,7 @@ from email.utils import formataddr, formatdate, make_msgid
 from hashlib import sha256
 from pathlib import Path
 
-from . import config, content, ipp, jobs, render, service, trust, webpage
+from . import config, content, ipp, jobs, render, service, trust, webengine, webpage
 from .options import SINGLE, ParsedSubject, PrintOptions, help_text, parse_subject
 from .printer import JobResult, Printer
 from .render import RenderError
@@ -317,6 +317,8 @@ class Processor:
 			self.log(f"Couldn't lay out the formatted message ({e}); printing it as plain text")
 			for note in getattr(e, "__notes__", ()):  # what the web engine said
 				self.log(note)
+				if webengine.sandbox_blocked(note):
+					self.log("To let the web engine start its sandbox on this computer: email-print web-engine --fix")
 			return False
 		count = len(plan.items)
 		self._prepare(plan, pdf, opts, "the message", root)

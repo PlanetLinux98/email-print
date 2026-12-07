@@ -14,6 +14,7 @@ from emailprint import config, render, service
 from emailprint.options import MONO
 from emailprint.printer import Capabilities, JobResult, Printer
 from emailprint.processor import ARCHIVE, NOT_PRINTED, PRINTED, WAITING, PrinterUnavailable, Processor, parse
+from emailprint.render import RenderError
 from emailprint.state import State
 
 ME = "printer@gmail.com"
@@ -376,6 +377,21 @@ def test_formatted_message_prints_as_it_looks(env, engine):
 	assert job.text is None  # a laid-out PDF, not plain text
 	(page,) = engine
 	assert "<h1>Menu</h1>" in page and "<b>From:</b> Sam &lt;sam@example.com&gt;" in page
+
+
+def test_a_layout_stopped_by_the_sandbox_says_how_to_fix_it(env, engine, monkeypatch):
+	def to_pdf(document, out_pdf, browser=None):
+		err = RenderError("the page couldn't be laid out for printing")
+		err.add_note("The web engine said:\n[FATAL:zygote_host_impl_linux.cc(132)] No usable sandbox!")
+		raise err
+
+	monkeypatch.setattr("emailprint.webpage.to_pdf", to_pdf)
+	logged: list[str] = []
+	env.proc.log = logged.append
+	env.proc.handle(html_email("Menu", "Soup\nBread", "<h1>Menu</h1><p>Soup</p>"))
+	(job,) = env.printer.jobs
+	assert job.text and "Soup" in job.text  # printed as plain text
+	assert "To let the web engine start its sandbox on this computer: email-print web-engine --fix" in logged
 
 
 def test_latest_uses_plain_text(env, engine):

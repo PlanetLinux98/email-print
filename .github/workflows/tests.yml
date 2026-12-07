@@ -38,13 +38,55 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cups-ipp-utils cups fonts-dejavu-core
-      - name: Let Chrome's sandbox start (Ubuntu blocks it for programs without an AppArmor profile)
+      - name: Let the runner's own Chromium start its sandbox (Ubuntu blocks it for programs without an AppArmor profile)
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           which google-chrome chromium chrome-headless-shell || true
       - run: pip install -e '.[test]'
       - name: Run the tests (-rs lists any skipped, and why)
         run: pytest -rs
+
+  web-engine:
+    # Ubuntu lets only programs with an AppArmor profile use the user namespaces
+    # Chrome's sandbox is built on. With that left on, as on people's computers,
+    # check the downloaded engine can't start, and that the profile
+    # `email-print web-engine --fix` adds lets it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core
+      - run: pip install -e '.[test]'
+      - name: Ubuntu's restriction is on
+        run: test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+      - name: Install the engine, which can't start its sandbox yet
+        run: |
+          status=0
+          email-print web-engine --install > install.txt || status=$?
+          cat install.txt
+          test "$status" = 1
+          grep -q "this computer stops it starting its sandbox" install.txt
+      - name: Add the profile, as someone at a terminal answering yes
+        run: |
+          echo y | python -c "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))" \
+            email-print web-engine --fix
+          cat /etc/apparmor.d/email-print-web-engine-"$(id -un)"
+      - name: The engine works now, and so do the tests that use it
+        run: |
+          email-print web-engine
+          pytest -rs tests/test_webpage.py
+      - name: Removing the engine removes the profile too
+        run: |
+          echo y | python -c "import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))" \
+            email-print web-engine --remove
+          test ! -e /etc/apparmor.d/email-print-web-engine-"$(id -un)"
 
   package:
     runs-on: ubuntu-latest
