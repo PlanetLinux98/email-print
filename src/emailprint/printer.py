@@ -324,6 +324,10 @@ def _quiet(_: str) -> None:
 	pass
 
 
+IDENTIFY_TIMES = 3  # flash-and-beep: one short beep is easy to miss
+IDENTIFY_GAP = 1.0  # seconds between, so each beep is heard on its own
+
+
 class Printer:
 	def __init__(self, uri: str, user: str = "email-print"):
 		self.uri = uri
@@ -363,9 +367,18 @@ class Printer:
 			paper=", ".join(a.get("media-ready", [])),
 		)
 
-	def identify(self) -> None:
-		"""Make the printer flash or beep, to check you have the right one."""
-		self.client.request(ipp.IDENTIFY_PRINTER, {"identify-actions": [ipp.keyword("flash"), ipp.keyword("sound")]})
+	def identify(self, times: int = IDENTIFY_TIMES, gap: float = IDENTIFY_GAP) -> None:
+		"""Make the printer flash its lights and beep, a few times, so you can tell which
+		printer it is. Printers decide how long they beep, often one short beep, so it's
+		asked again after a pause. Raises IPPError only if the first request fails."""
+		actions = {"identify-actions": [ipp.keyword("flash"), ipp.keyword("sound")]}
+		self.client.request(ipp.IDENTIFY_PRINTER, actions)
+		for _ in range(times - 1):
+			time.sleep(gap)
+			try:
+				self.client.request(ipp.IDENTIFY_PRINTER, actions)
+			except ipp.IPPError:
+				return  # it has flashed and beeped once already
 
 	# Job attributes -----------------------------------------------------
 

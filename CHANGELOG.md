@@ -1,5 +1,12 @@
 # What's new in email-print
 
+## Next version
+
+### Changes
+
+- When you make the printer flash its lights and beep, it now does it three times, a second apart.
+  One short beep was easy to miss, and you couldn't always tell which printer it came from.
+
 ## 0.1.0
 
 The first release.

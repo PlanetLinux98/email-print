@@ -276,3 +276,50 @@ def test_a_printer_with_no_page_format_says_so(tmp_path):
 		jobs.prepare(photo, opts, neither, tmp_path)
 	result = neither.print_pages(None, [0], opts, "job")  # type: ignore[arg-type]
 	assert not result.ok and "doesn't take" in result.message
+
+
+# Flash and beep ----------------------------------------------------------------------
+
+
+def identify_with(monkeypatch, fail_from: int | None = None):
+	"""A printer whose identify requests are recorded; from request number fail_from on,
+	the printer can't be reached."""
+	from emailprint import ipp
+	from emailprint import printer as printer_module
+
+	p = Printer("ipp://localhost:1/ipp/print")
+	sent, slept = [], []
+
+	def request(operation, attrs=None, **kwargs):
+		if fail_from is not None and len(sent) + 1 >= fail_from:
+			raise ipp.IPPError("could not reach the printer")
+		sent.append((operation, [v.value for v in attrs["identify-actions"]]))
+
+	monkeypatch.setattr(p.client, "request", request)
+	monkeypatch.setattr(printer_module.time, "sleep", slept.append)
+	return p, sent, slept
+
+
+def test_flash_and_beep_three_times_a_second_apart(monkeypatch):
+	"""Printers often beep once, briefly, which is easy to miss."""
+	from emailprint import ipp
+
+	p, sent, slept = identify_with(monkeypatch)
+	p.identify()
+	assert sent == [(ipp.IDENTIFY_PRINTER, ["flash", "sound"])] * 3
+	assert slept == [1.0, 1.0]
+
+
+def test_a_repeat_that_fails_is_let_go(monkeypatch):
+	p, sent, _ = identify_with(monkeypatch, fail_from=2)
+	p.identify()  # it beeped once, which is what was asked
+	assert len(sent) == 1
+
+
+def test_a_printer_that_cant_be_reached_says_so(monkeypatch):
+	from emailprint import ipp
+
+	p, sent, slept = identify_with(monkeypatch, fail_from=1)
+	with pytest.raises(ipp.IPPError):
+		p.identify()
+	assert sent == [] and slept == []

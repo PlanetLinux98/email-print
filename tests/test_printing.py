@@ -328,3 +328,9 @@ def test_pdf_for_printers_that_take_only_pdf(pdf_printer, tmp_path):
 def test_pdf_printer_status_says_how_pages_go(pdf_printer):
 	printer, _ = pdf_printer
 	assert printer.caps.sends() == "Documents are sent as PDF at 600 dpi; photos as JPEGs."
+
+
+def test_flash_and_beep(virtual):
+	"""The virtual printer takes all three requests (it can't beep)."""
+	printer, _ = virtual
+	printer.identify(gap=0)

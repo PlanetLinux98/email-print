@@ -321,7 +321,7 @@ def test_printer_status_and_ink(page):
 	assert "<p>Documents are sent as PWG raster at 600 dpi; photos as JPEGs.</p>" in text
 	page.browser.post("/printer/identify")
 	assert page.printer.identified == 1
-	assert "Asked the printer to flash its lights and beep." in page.browser.get("/printer").text
+	assert "Asked the printer to flash its lights and beep three times." in page.browser.get("/printer").text
 
 
 def test_choosing_another_printer(page, monkeypatch):

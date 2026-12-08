@@ -440,7 +440,7 @@ class App(SetupPages):
 			service.connect(config.load()).identify()
 		except (service.PrinterNotFound, ipp.IPPError) as err:
 			return "problem", f"It couldn’t: {err}"
-		return "done", "Asked the printer to flash its lights and beep."
+		return "done", "Asked the printer to flash its lights and beep three times."
 
 	def _printer_choice(self, action: str, values: Mapping[str, str] | None, errors) -> str:
 		"""The printers found on the network to choose from, and a field for typing an address."""

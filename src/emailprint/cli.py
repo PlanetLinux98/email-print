@@ -88,7 +88,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_identify(args: argparse.Namespace) -> int:
 	printer = connect(config.load(), args.printer)
 	printer.identify()
-	say(f"Asked {printer.caps.name} to flash its lights and beep.")
+	say(f"Asked {printer.caps.name} to flash its lights and beep three times.")
 	return 0
 
 

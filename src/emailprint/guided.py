@@ -149,7 +149,7 @@ def _check_printer(cfg: config.Config, say: Say, printer: Printer, uuid: str, na
 	if yes(say, "Make it flash its lights and beep, so you know it's the right one?"):
 		try:
 			printer.identify()
-			say("Asked it to flash and beep.")
+			say("Asked it to flash its lights and beep three times.")
 		except ipp.IPPError as e:
 			say(f"It couldn't: {e}")
 	return printer
