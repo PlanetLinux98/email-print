@@ -63,10 +63,11 @@ Windows and macOS. Agreed with the owner (2026-12-03), roughly in this order:
    every push: ruff, the tests on Python 3.11 to 3.14 on Ubuntu, and building the
    package and installing it on its own. Publishing a GitHub release tagged
    `vX.Y.Z` (matching pyproject's version) runs `publish.yml`, which tests again
-   and publishes to PyPI by trusted publishing, so no token is stored. PyPI needs
-   the pending publisher added first (project email-print, owner PlanetLinux98,
-   repository email-print, workflow publish.yml, environment pypi). The name
-   stays email-print: "ePrint" is HP's trademark, so not in the name.
+   and publishes to PyPI by trusted publishing, so no token is stored (the
+   trusted publisher: owner PlanetLinux98, repository email-print, workflow
+   publish.yml, environment pypi). 0.1.0 was published this way on 2026-12-08:
+   https://pypi.org/project/email-print/. The name stays email-print: "ePrint"
+   is HP's trademark, so not in the name.
    Found when publishing (2026-12-03): Ubuntu 23.10 and newer (and GitHub's
    Ubuntu machines) block the user namespaces Chrome's sandbox needs, for
    programs without an AppArmor profile
