@@ -4,6 +4,7 @@
 
 ### Changes
 
+- The installing steps in the user guide now show how to install pipx on each system, and what to do on Ubuntu 22.04, whose Python is too old.
 - When you make the printer flash its lights and beep, it now does it three times, a second apart.
   One short beep was easy to miss, and you couldn't always tell which printer it came from.
 

@@ -30,7 +30,7 @@ It runs on Linux. Windows and macOS support is planned.
 - A Gmail account just for the printer, with 2-Step Verification turned on.
   email-print signs in with an app password, and setup explains how to create one.
 - Python 3.11 or newer, and [pipx](https://pipx.pypa.io/).
-  On most Linux systems, install the `pipx` package.
+  [Installing](https://github.com/PlanetLinux98/email-print#installing) shows how to get pipx.
 
 Optional:
 
@@ -41,12 +41,32 @@ Optional:
 
 ## Installing
 
-```
-pipx install email-print
-email-print setup
-```
+You install email-print with pipx, a tool that installs each Python program in a place of its own.
 
-Setup takes you through the rest.
+1. If you don't have pipx yet, install it with the command for your system, from the table below.
+2. Run `pipx ensurepath`.
+   This lets your terminal find the programs pipx installs.
+3. Close the terminal, and open a new one.
+4. Run `pipx install email-print`.
+5. Run `email-print setup`.
+   Setup takes you through the rest.
+
+| System | Command to install pipx |
+|---|---|
+| Ubuntu, Debian, Raspberry Pi OS | `sudo apt install pipx` |
+| Fedora | `sudo dnf install pipx` |
+| Arch | `sudo pacman -S python-pipx` |
+
+Note: If your terminal says `email-print: command not found`, sign out of the computer and back in, then try again.
+
+Note: email-print needs Python 3.11 or newer.
+To see which one you have, run `python3 --version`.
+Ubuntu 22.04 comes with Python 3.10, so install Python 3.11 alongside it, and tell pipx to use it, in place of step 4:
+
+| Step | Command |
+|---|---|
+| Install Python 3.11 | `sudo apt install python3.11 python3.11-venv` |
+| Install email-print with it | `pipx install --python python3.11 email-print` |
 
 ## Setting up
 
@@ -316,6 +336,10 @@ The email is labelled Not printed in Gmail, and `email-print service` shows the 
 **Formatted emails print as plain text.**
 Run `email-print web-engine`.
 It says whether the web engine is installed and works, and what to do if it doesn't.
+
+**The terminal says `email-print: command not found`.**
+Run `pipx ensurepath`, then sign out of the computer and back in.
+pipx puts its programs in a folder your terminal may not look in until then.
 
 **email-print can't find the printer.**
 Check the printer is on and connected to the same network as the computer.
