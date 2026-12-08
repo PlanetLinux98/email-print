@@ -285,6 +285,8 @@ _BROWSERS = {
 
 
 def find_browser(configured: str | None = None) -> str | None:
+	"""The configured browser, or else the web engine, or else a browser on the computer
+	that isn't a snap."""
 	if not configured:
 		from . import webengine
 
@@ -294,9 +296,24 @@ def find_browser(configured: str | None = None) -> str | None:
 	for c in candidates:
 		c = os.path.expandvars(c)
 		found = shutil.which(c) or (c if os.path.isfile(c) else None)
-		if found:
+		if found and (configured or not is_snap(found)):
 			return found
 	return None
+
+
+def is_snap(path: str) -> bool:
+	"""Whether a program is a snap (as Ubuntu's Chromium is), or a script that starts one.
+	A snap has a /tmp of its own, so it can't open the page or leave the PDF where
+	they're looked for, and formatted emails would always print as plain text."""
+	real = os.path.realpath(path)
+	if real.startswith("/snap/") or os.path.basename(real) == "snap":
+		return True
+	try:
+		with open(real, "rb") as f:
+			head = f.read(4096)
+	except OSError:
+		return False
+	return head.startswith(b"#!") and b"/snap/bin/" in head
 
 
 def run_with_timeout(cmd: list[str], timeout: float, log: Path | None = None) -> int:

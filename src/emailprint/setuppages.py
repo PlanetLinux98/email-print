@@ -242,13 +242,16 @@ class SetupPages:
 				parts.append(
 					paragraphs(f"The web engine is installed (version {version}), so they print as they look.")
 				)
-		elif other := render.find_browser(cfg.tools.browser or None):
+		elif (other := render.find_browser(cfg.tools.browser or None)) and not webengine.check(browser=other):
 			parts.append(paragraphs(f"They’re laid out with {other}, so they print as they look."))
+		elif other and cfg.tools.browser:  # the settings choose it over the web engine
+			parts.append(paragraphs(f"{other} didn’t lay out a test page, so they print as plain text."))
 		else:
 			parts.append(
 				paragraphs(
+					f"{other} is on this computer, but it didn’t lay out a test page." if other else "",
 					"Emails with pictures and layout print as plain text without the web engine, a download of "
-					"about 130 MB. It takes a minute or so: the next page shows when it’s done."
+					"about 130 MB. It takes a minute or so: the next page shows when it’s done.",
 				)
 			)
 			parts.append(form("/setup/web-engine", self.token, button("Download the web engine", secondary=True)))

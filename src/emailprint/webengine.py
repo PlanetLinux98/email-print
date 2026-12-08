@@ -178,11 +178,12 @@ def remove() -> bool:
 _checked: dict[tuple, str | None] = {}
 
 
-def check(fresh: bool = False) -> str | None:
-	"""Lay out a small page with the installed engine. None if it works (or isn't
-	installed), else what the engine said, or what went wrong. The answer is kept
-	for each engine and profile, so the settings page asks once, unless fresh."""
-	exe = installed_path()
+def check(fresh: bool = False, browser: str | None = None) -> str | None:
+	"""Lay out a small page with the installed engine, or the browser given. None if
+	it works (or the engine isn't installed), else what it said, or what went wrong.
+	The answer is kept for each program and profile, so the settings page asks once,
+	unless fresh."""
+	exe = browser or installed_path()
 	if not exe:
 		return None
 	key = (exe, _profile_stamp())

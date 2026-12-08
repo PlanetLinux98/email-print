@@ -74,7 +74,10 @@ in this order:
    with the restriction left on; the test matrix still lifts the restriction,
    for the runner's own `/usr/bin/chromium`, which has no profile. Complete
    uninstalling (item 5) should remove the profile too: `web-engine --remove`
-   offers to.
+   offers to. Also found then: a snap browser (Ubuntu's Chromium) can't lay out
+   a page, because snaps have a private `/tmp`, so `render.find_browser` passes
+   snaps by, and setup tests any browser it finds, offering the engine if it
+   fails.
 4. Windows and macOS: their own service managers (Task Scheduler or a Windows
    service; launchd), behind `background.manager()`. The watcher's one-at-a-time
    lock uses `fcntl`, so Windows needs its own lock too. Setup's LibreOffice

@@ -243,6 +243,19 @@ def installed(w, show):
 	w.show = show
 
 
+def test_a_browser_that_doesnt_work_brings_the_offer_of_the_engine(blank, monkeypatch):
+	monkeypatch.setattr(render, "find_browser", lambda configured=None: "/usr/bin/chromium")
+	said = {"/usr/bin/chromium": "No usable sandbox!"}
+	monkeypatch.setattr(webengine, "check", lambda fresh=False, browser=None: said.get(browser))
+	page = blank.browser.get("/setup/extras").text
+	assert "/usr/bin/chromium is on this computer, but it didn’t lay out a test page." in page
+	assert 'action="/setup/web-engine"' in page
+	said.clear()
+	page = blank.browser.get("/setup/extras").text
+	assert "laid out with /usr/bin/chromium, so they print as they look." in page
+	assert 'action="/setup/web-engine"' not in page
+
+
 def test_an_engine_that_needs_its_profile_says_what_to_run(blank):
 	"""The page doesn't run sudo: the terminal command shows the profile and asks."""
 	b = blank.browser

@@ -143,7 +143,10 @@ Every default has its own option word, so options still work if you change them.
   are fetched only from public addresses, with size limits), and the page
   carries a policy that forbids scripts, frames and loading anything. The engine
   itself runs with no network, and in Chrome's sandbox. Without the engine, the
-  plain-text version prints.
+  plain-text version prints, unless a browser on the computer lays out setup's
+  test page. A browser installed as a snap, as Ubuntu's Chromium is, is passed
+  by: snaps have a `/tmp` of their own, so it can't see the page or leave the
+  PDF where the program looks for it.
 - The sandbox is built on user namespaces, which Ubuntu 23.10 and newer let a
   program use only if an AppArmor profile allows it. Rather than turn that off
   for the whole computer, or run the engine without its sandbox, setup adds a

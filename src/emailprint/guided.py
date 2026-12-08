@@ -348,24 +348,39 @@ def offer_to_remove_profile(say: Say) -> None:
 
 def extras_step(cfg: config.Config, say: Say) -> None:
 	heading(say, 5, "optional extras")
+	formatted_emails_step(cfg, say)
+	office_step(cfg, say)
+
+
+def formatted_emails_step(cfg: config.Config, say: Say) -> None:
+	configured = cfg.tools.browser or None
 	if version := webengine.installed_version():
 		if engine_works(say):
 			say(f"Formatted emails: the web engine is installed (version {version}), so they print as they look.")
-	elif other := render.find_browser(cfg.tools.browser or None):
-		say(f"Formatted emails: laid out with {other}.")
+		return
+	if other := render.find_browser(configured):
+		if not (said := webengine.check(fresh=True, browser=other)):
+			say(f"Formatted emails: laid out with {other}.")
+			return
+		say(f"Formatted emails: {other} didn't lay out a test page, so they print as plain text.")
+		say(f"What went wrong: {said}")
+		if configured:  # the settings choose it over the web engine
+			return
 	else:
 		say("Formatted emails, with pictures and layout, print as plain text without the web engine.")
-		if yes(say, "Download and install it now? It's about 130 MB"):
-			try:
-				webengine.install(say)
-			except (webengine.EngineError, OSError) as e:
-				say(f"Couldn't install it: {e}. To try again later: email-print web-engine --install")
-			else:
-				if engine_works(say):
-					say("Installed. Formatted emails will print as they look on screen.")
+	if yes(say, "Download and install the web engine now? It's about 130 MB"):
+		try:
+			webengine.install(say)
+		except (webengine.EngineError, OSError) as e:
+			say(f"Couldn't install it: {e}. To try again later: email-print web-engine --install")
 		else:
-			say("To install it later: email-print web-engine --install")
+			if engine_works(say):
+				say("Installed. Formatted emails will print as they look on screen.")
+	else:
+		say("To install it later: email-print web-engine --install")
 
+
+def office_step(cfg: config.Config, say: Say) -> None:
 	if render.find_office(cfg.tools.office or None):
 		say("Word, Excel and PowerPoint files: LibreOffice is installed, so they print.")
 		return

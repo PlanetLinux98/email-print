@@ -155,3 +155,37 @@ def test_the_settings_page_doesnt_start_the_engine_where_theres_no_restriction(u
 def test_nothing_to_check_without_the_engine(ubuntu, monkeypatch):
 	monkeypatch.setattr(render, "html_to_pdf", lambda *a, **k: pytest.fail("started an engine"))
 	assert webengine.check() is None
+
+
+# Snaps, such as Ubuntu's Chromium, have a /tmp of their own, so they can't lay out the page.
+
+
+@pytest.mark.skipif(os.name != "posix", reason="links and shell scripts")
+def test_snaps_are_recognised(tmp_path):
+	snap = tmp_path / "usr" / "bin" / "snap"
+	snap.parent.mkdir(parents=True)
+	snap.write_bytes(b"\x7fELF")
+	(tmp_path / "chromium").symlink_to(snap)  # as /snap/bin/chromium is
+	wrapper = tmp_path / "chromium-browser"  # as Ubuntu's /usr/bin/chromium-browser is
+	wrapper.write_text('#!/bin/sh\n# transitional package\nexec /snap/bin/chromium "$@"\n')
+	chrome = tmp_path / "google-chrome"
+	chrome.write_text('#!/bin/bash\nexec -a "$0" "/opt/google/chrome/chrome" "$@"\n')
+	assert render.is_snap(str(tmp_path / "chromium"))
+	assert render.is_snap(str(wrapper))
+	assert not render.is_snap(str(chrome))
+	assert not render.is_snap(str(tmp_path / "missing"))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="links and shell scripts")
+def test_the_search_for_a_browser_passes_snaps_by(tmp_path, monkeypatch):
+	monkeypatch.setenv("EMAIL_PRINT_DATA", str(tmp_path / "data"))  # no web engine
+	bin_ = tmp_path / "bin"
+	bin_.mkdir()
+	(bin_ / "chromium").write_text('#!/bin/sh\nexec /snap/bin/chromium "$@"\n')
+	(bin_ / "google-chrome").write_text('#!/bin/sh\nexec /opt/google/chrome/chrome "$@"\n')
+	for program in bin_.iterdir():
+		program.chmod(0o755)
+	monkeypatch.setenv("PATH", str(bin_))
+	monkeypatch.setattr(render.platform, "system", lambda: "Linux")
+	assert render.find_browser() == str(bin_ / "google-chrome")
+	assert render.find_browser("chromium") == str(bin_ / "chromium")  # chosen in the settings, so it's used

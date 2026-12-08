@@ -109,13 +109,21 @@ def world(tmp_path, monkeypatch):
 	monkeypatch.setattr(webengine, "install", install_engine)
 	# What the engine says when it's checked, in turn; nothing means it works.
 	w.engine_said = []
-	monkeypatch.setattr(webengine, "check", lambda fresh=False: w.engine_said.pop(0) if w.engine_said else None)
+	w.browser, w.browser_said = None, None  # a browser on the computer, and what it says when checked
+
+	def check(fresh=False, browser=None):
+		if browser:
+			assert browser == w.browser
+			return w.browser_said
+		return w.engine_said.pop(0) if w.engine_said else None
+
+	monkeypatch.setattr(webengine, "check", check)
 	w.can_add_profile = True
 	monkeypatch.setattr(webengine, "can_add_profile", lambda: w.can_add_profile)
 	monkeypatch.setenv("EMAIL_PRINT_DATA", str(tmp_path / "data"))
 	monkeypatch.setattr(webengine, "PROFILES", tmp_path / "apparmor.d")
 	monkeypatch.setattr(webengine.getpass, "getuser", lambda: "sam")
-	monkeypatch.setattr(render, "find_browser", lambda configured=None: None)
+	monkeypatch.setattr(render, "find_browser", lambda configured=None: w.engine and "/engine" or w.browser)
 	monkeypatch.setattr(render, "find_office", lambda configured=None: w.office)
 	monkeypatch.setattr(guided, "office_install_command", lambda: LIBREOFFICE)
 	monkeypatch.setattr(guided, "terminal", lambda: True)
@@ -278,6 +286,41 @@ def test_no_printer_found_and_skipped(world, monkeypatch, capsys):
 	assert "No printer chosen." in capsys.readouterr().out
 
 
+def test_a_browser_that_works_is_used(world, monkeypatch, capsys):
+	world.browser = "/usr/bin/google-chrome-stable"
+	world.office = "/usr/bin/soffice"
+	Terminal(monkeypatch, [])  # nothing asked
+	guided.extras_step(config.Config(), print)
+	assert "Formatted emails: laid out with /usr/bin/google-chrome-stable." in capsys.readouterr().out
+	assert world.engine_installs == 0
+
+
+def test_a_browser_that_doesnt_work_brings_the_offer_of_the_engine(world, monkeypatch, capsys):
+	"""Such as a Chromium on Ubuntu without an AppArmor profile, which can't start its sandbox."""
+	world.browser = "/usr/bin/chromium"
+	world.browser_said = "[FATAL:zygote_host_impl_linux.cc(132)] No usable sandbox!"
+	world.office = "/usr/bin/soffice"
+	terminal = Terminal(monkeypatch, [""])
+	guided.extras_step(config.Config(), print)
+	out = capsys.readouterr().out
+	assert "Formatted emails: /usr/bin/chromium didn't lay out a test page, so they print as plain text." in out
+	assert "What went wrong: [FATAL" in out
+	assert terminal.prompts == ["Download and install the web engine now? It's about 130 MB [Y/n]: "]
+	assert world.engine_installs == 1 and "Installed. Formatted emails will print as they look on screen." in out
+
+
+def test_a_browser_chosen_in_the_settings_isnt_replaced(world, monkeypatch, capsys):
+	world.browser = "/opt/mine/chrome"
+	world.browser_said = "the page couldn't be laid out for printing"
+	world.office = "/usr/bin/soffice"
+	Terminal(monkeypatch, [])  # the engine isn't offered: the setting would still choose the browser
+	cfg = config.Config()
+	cfg.tools.browser = "/opt/mine/chrome"
+	guided.extras_step(cfg, print)
+	assert "/opt/mine/chrome didn't lay out a test page" in capsys.readouterr().out
+	assert world.engine_installs == 0
+
+
 def test_extras_declined(world, monkeypatch, capsys):
 	Terminal(monkeypatch, ["n", "n"])
 	guided.extras_step(config.Config(), print)
@@ -429,6 +472,17 @@ def test_web_engine_status_says_when_it_doesnt_work(world, capsys):
 	assert "but it doesn't work" in out and "email-print web-engine --fix" in out
 	assert cli.main(["web-engine"]) == 0
 	assert "Formatted emails print as they look on screen." in capsys.readouterr().out
+
+
+def test_web_engine_status_with_a_browser_that_doesnt_work(world, capsys):
+	world.browser = "/usr/bin/chromium"
+	world.browser_said = "No usable sandbox!"
+	assert cli.main(["web-engine"]) == 1
+	out = capsys.readouterr().out
+	assert "/usr/bin/chromium didn't lay out a test page" in out and "web-engine --install" in out
+	world.browser_said = None
+	assert cli.main(["web-engine"]) == 0
+	assert "Using /usr/bin/chromium to lay out formatted emails." in capsys.readouterr().out
 
 
 def test_removing_the_engine_offers_to_remove_its_profile(world, monkeypatch, capsys):

@@ -419,6 +419,11 @@ def cmd_web_engine(args: argparse.Namespace) -> int:
 				say("To fix it: email-print web-engine --fix")
 			return 1
 		say(f"The web engine is installed (version {version}). Formatted emails print as they look on screen.")
+	elif other and (said := webengine.check(browser=other)):
+		say(f"{other} didn't lay out a test page, so formatted emails print as plain text. What went wrong:")
+		say(said)
+		say("To install the web engine instead (a download of about 130 MB): email-print web-engine --install")
+		return 1
 	elif other:
 		say(f"Using {other} to lay out formatted emails.")
 	else:
