@@ -1,7 +1,9 @@
 # email-print
 
-Email-to-print, like HP's ePrint, for printers that don't have it. README.md has
-the design, the decisions already made, and the commands.
+Email-to-print, like HP's ePrint, for printers that don't have it. README.md is
+the user guide, and the project's page on PyPI. docs/design.md has the design
+and the decisions already made; CONTRIBUTING.md has development and releasing;
+CHANGELOG.md is what's new in each version.
 
 ## Working here
 
@@ -16,6 +18,14 @@ the design, the decisions already made, and the commands.
 - Lint and format before committing: `.venv/bin/ruff check src tests && .venv/bin/ruff format src tests`
   (tabs, 120 columns).
 - Keep real email addresses out of committed files and tests: use example.com.
+- User-facing docs (README, CHANGELOG, the instructions email, the program's
+  messages) are written clear and to the point, as user-friendly utilities are,
+  or like NVDA's user guide and What's New (the owner asked, 2026-12-08): "you",
+  short sentences, steps numbered, commands in tables, "Note:" for notes. In
+  Markdown, one sentence per line. README and CHANGELOG use full GitHub links,
+  since PyPI shows them and can't follow relative ones.
+- Add each change users will notice to CHANGELOG.md, under the next version
+  (New features, Changes, Bug fixes); a release's notes are its entries.
 - The Gmail app password and the settings page's key are kept beside the settings
   (`~/.config/email-print/app-password` and `settings-key`). Never read, print or
   copy them: setup and `email-print settings` use them.
@@ -37,11 +47,10 @@ the design, the decisions already made, and the commands.
 
 ## What's next
 
-README calls the work so far phases 1 to 5 (printing, the mailbox, running in
-the background on Linux, the guided setup in `guided.py`, the settings page in
-`web.py` and `pages.py`). The aim now is a version others can install, on
-Linux first, then Windows and macOS. Agreed with the owner (2026-12-03), roughly
-in this order:
+Phases 1 to 5 are done: printing, the mailbox, running in the background on
+Linux, the guided setup in `guided.py`, and the settings page in `web.py` and
+`pages.py`. The aim now is a version others can install, on Linux first, then
+Windows and macOS. Agreed with the owner (2026-12-03), roughly in this order:
 
 1. Done 2026-12-03: printers that don't take PWG raster get Apple raster (URF)
    or a PDF of the page images, and photos go as pages to printers without JPEG.
@@ -62,8 +71,8 @@ in this order:
    programs without an AppArmor profile
    (`kernel.apparmor_restrict_unprivileged_userns = 1`), so the downloaded web
    engine stopped at once ("No usable sandbox!") and formatted emails printed
-   as plain text. Fixed 2026-12-07, after weighing the alternatives (README,
-   "How printing works", says why): setup checks the engine lays out a page,
+   as plain text. Fixed 2026-12-07, after weighing the alternatives (docs/design.md,
+   "The sandbox on Ubuntu", says why): setup checks the engine lays out a page,
    and on Ubuntu shows and offers an AppArmor profile for the engine's program
    alone, `/etc/apparmor.d/email-print-web-engine-USER`, added with sudo
    (`webengine.py`, `guided.engine_works`); `email-print web-engine --fix` does

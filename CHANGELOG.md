@@ -1,0 +1,27 @@
+# What's new in email-print
+
+## 0.1.0
+
+The first release.
+email-print watches a Gmail inbox and prints what people send to it, on any network printer that supports AirPrint, Mopria or IPP Everywhere.
+It runs on Linux.
+Windows and macOS support is planned.
+
+To install it, run `pipx install email-print`, then `email-print setup`.
+
+### New features
+
+- Prints PDFs, photos (including iPhone HEIC photos), plain text, and formatted emails as they look in a mail app.
+- Prints Word, Excel, PowerPoint and OpenDocument files when LibreOffice is installed.
+- Words in the subject line change how an email prints, such as `#bw`, `#single`, `#copies2` and `#pages1-3`.
+  Send an email with `#help` in the subject for the full list.
+- You choose who can print: anyone, only senders you approve, or approved senders plus a yes-or-no email to you about anyone else.
+- Spam, newsletters, and emails from senders who may be forged don't print.
+- Each sender gets a reply saying what printed, or why something didn't.
+- Page limits for each email and for each day.
+- Works with printers that take PWG raster, Apple raster (URF) or PDF, so prints look the same on any printer.
+- A guided setup, in your web browser or the terminal.
+- A settings page in your web browser, which works with a keyboard and screen readers.
+- Runs in the background as a systemd user service, and starts with the computer.
+- Moves emails it has finished with to Gmail's Trash after 90 days, so the account doesn't fill up.
+- On Ubuntu 23.10 and newer, setup offers the AppArmor profile the web engine needs to print formatted emails.
