@@ -323,12 +323,9 @@ Then run `email-print setup printer`, and search again or type the printer's add
 
 ## Upgrading
 
-```
-pipx upgrade email-print
-email-print service install
-```
-
-The second command restarts the background service, so it runs the new version.
+1. Run `pipx upgrade email-print`.
+2. If email-print runs in the background, run `email-print service install`.
+   This restarts the service, so it runs the new version.
 
 ## Uninstalling
 

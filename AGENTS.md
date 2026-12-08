@@ -60,7 +60,8 @@ Windows and macOS. Agreed with the owner (2026-12-03), roughly in this order:
    one step, and `settings --text`.
 3. Publishing: on GitHub since 2026-12-03, public, at
    https://github.com/PlanetLinux98/email-print, MIT licence. `tests.yml` runs on
-   every push: ruff, the tests on Python 3.11 to 3.14 on Ubuntu, and building the
+   every push: ruff, the tests on Python 3.11 to 3.14 on Ubuntu (and 3.14 on
+   64-bit ARM, as in a Raspberry Pi, since 2026-12-08), and building the
    package and installing it on its own. Publishing a GitHub release tagged
    `vX.Y.Z` (matching pyproject's version) runs `publish.yml`, which tests again
    and publishes to PyPI by trusted publishing, so no token is stored (the
@@ -81,8 +82,8 @@ Windows and macOS. Agreed with the owner (2026-12-03), roughly in this order:
    the same later, and the pages show that command. Not chosen: turning the
    setting off, `--no-sandbox`, the old setuid sandbox (not in the headless
    download, and being retired), or a root-owned engine folder (sudo for every
-   engine update). The `web-engine` job in `tests.yml` tries it on real Ubuntu
-   with the restriction left on; the test matrix still lifts the restriction,
+   engine update). The `web-engine` job in `tests.yml` tries it on real Ubuntu,
+   x86 and ARM, with the restriction left on; the test matrix still lifts the restriction,
    for the runner's own `/usr/bin/chromium`, which has no profile. Complete
    uninstalling (item 5) should remove the profile too: `web-engine --remove`
    offers to. Also found then: a snap browser (Ubuntu's Chromium) can't lay out

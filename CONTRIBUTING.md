@@ -54,8 +54,9 @@ Group them under New features, Changes and Bug fixes.
 
 ## Continuous integration and releases
 
-On GitHub, every push runs the tests on Python 3.11 to 3.14, checks the code's style with ruff, and builds the package and installs it on its own.
-A separate job checks the web engine on real Ubuntu, with its user namespace restriction on.
+On GitHub, every push runs the tests on Python 3.11 to 3.14, and with Python 3.14 on 64-bit ARM, as in a Raspberry Pi.
+It also checks the code's style with ruff, and builds the package and installs it on its own.
+A separate job checks the web engine on real Ubuntu, on both kinds of processor, with its user namespace restriction on.
 
 To release:
 

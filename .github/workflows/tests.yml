@@ -22,11 +22,15 @@ jobs:
       - run: ruff format --check src tests
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         python: ["3.11", "3.12", "3.13", "3.14"]
+        runner: [ubuntu-latest]
+        include:
+          - python: "3.14"
+            runner: ubuntu-24.04-arm # 64-bit ARM, as in a Raspberry Pi
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -50,8 +54,13 @@ jobs:
     # Ubuntu lets only programs with an AppArmor profile use the user namespaces
     # Chrome's sandbox is built on. With that left on, as on people's computers,
     # check the downloaded engine can't start, and that the profile
-    # `email-print web-engine --fix` adds lets it.
-    runs-on: ubuntu-latest
+    # `email-print web-engine --fix` adds lets it. On ARM too, as in a Raspberry Pi,
+    # which gets the engine's linux-arm64 build.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
