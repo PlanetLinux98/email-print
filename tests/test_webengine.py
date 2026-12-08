@@ -189,3 +189,11 @@ def test_the_search_for_a_browser_passes_snaps_by(tmp_path, monkeypatch):
 	monkeypatch.setattr(render.platform, "system", lambda: "Linux")
 	assert render.find_browser() == str(bin_ / "google-chrome")
 	assert render.find_browser("chromium") == str(bin_ / "chromium")  # chosen in the settings, so it's used
+
+
+def test_the_check_gives_up_sooner_than_printing_does(ubuntu, tmp_path, monkeypatch):
+	stand_in_engine(tmp_path, None)
+	timeouts: list[float] = []
+	monkeypatch.setattr(render, "html_to_pdf", lambda *a, timeout=90, **k: timeouts.append(timeout))
+	webengine.check()
+	assert timeouts == [webengine.CHECK_SECONDS] and webengine.CHECK_SECONDS < 90

@@ -126,6 +126,8 @@ def page(tmp_path, monkeypatch):
 	printer = FakePrinter()
 	monkeypatch.setattr(service, "connect", lambda cfg, override=None, say=None: printer)
 	monkeypatch.setattr(background, "manager", lambda: None)
+	# The pages check a browser works by starting it: not here, where one may be slow to start.
+	monkeypatch.setattr(webengine, "check", lambda fresh=False, browser=None: None)
 	server = web.Server(app, 0)
 	threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
 	browser = Browser(app.port, app.token)

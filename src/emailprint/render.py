@@ -350,7 +350,9 @@ def _wait(proc: subprocess.Popen, timeout: float) -> int:
 		raise
 
 
-def html_to_pdf(html_path: Path, out_pdf: Path, browser: str | None = None, offline: bool = False) -> None:
+def html_to_pdf(
+	html_path: Path, out_pdf: Path, browser: str | None = None, offline: bool = False, timeout: float = 90
+) -> None:
 	"""Lay out a page and save it as a PDF.
 
 	Scripts can't be switched off here (headless Chrome then writes no PDF), so pages
@@ -389,7 +391,7 @@ def html_to_pdf(html_path: Path, out_pdf: Path, browser: str | None = None, offl
 		cmd.append(html_path.resolve().as_uri())
 		log = Path(profile) / "engine.log"
 		try:
-			run_with_timeout(cmd, 90, log)
+			run_with_timeout(cmd, timeout, log)
 		except subprocess.TimeoutExpired as e:
 			raise RenderError("laying out the page took too long") from e
 		if not out_pdf.exists() or out_pdf.stat().st_size == 0:

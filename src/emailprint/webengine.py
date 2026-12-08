@@ -38,6 +38,7 @@ VERSIONS_URL = "https://googlechromelabs.github.io/chrome-for-testing/last-known
 RESTRICTION = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 PROFILES = Path("/etc/apparmor.d")
 NO_SANDBOX = "No usable sandbox"
+CHECK_SECONDS = 30
 
 
 class EngineError(Exception):
@@ -199,7 +200,8 @@ def _try(exe: str) -> str | None:
 		page = Path(tmp) / "check.html"
 		page.write_text("<!DOCTYPE html><title>Check</title><p>email-print</p>", encoding="utf-8")
 		try:
-			render.html_to_pdf(page, Path(tmp) / "check.pdf", exe, offline=True)
+			# Sooner than for an email: the settings page waits for this, in the watcher's turn.
+			render.html_to_pdf(page, Path(tmp) / "check.pdf", exe, offline=True, timeout=CHECK_SECONDS)
 		except render.RenderError as e:
 			said = [note.removeprefix("The web engine said:\n") for note in getattr(e, "__notes__", ())]
 			return "\n".join(said) or str(e)
