@@ -99,6 +99,16 @@ Windows and macOS. Agreed with the owner (2026-12-03), roughly in this order:
    macOS perhaps a script, to avoid Gatekeeper's warning), and easy upgrading
    and complete uninstalling. A bundled download should use pi-heif (decoding
    only) rather than pillow-heif, whose wheels include the GPL x265 encoder.
+   The owner's direction (2026-12-08): installers automate as much as they can,
+   so someone gets from the download to printing in the fewest steps. They put
+   `email-print` where the terminal finds it, check that folder is on PATH and
+   offer to fix it if not, then start setup (in the browser where there's a
+   screen). On Linux, an AppImage is the preferred download, if it can be done
+   well: it copies itself to a fixed place (`~/.local/bin` is the natural one),
+   so the service always finds it, and handles upgrading and uninstalling. Also
+   weighed: .deb and .rpm packages (no PATH step, but a package repository for
+   each family to host); Flatpak and Snap fit poorly, since their sandboxes get
+   in the way of the service, finding printers and the web engine.
 
 Decided for the guided setup (2026-12-03): it's setup only, not an installer for
 the program itself (a one-line installer can wait for Windows and macOS). It
