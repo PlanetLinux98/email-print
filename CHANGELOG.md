@@ -7,6 +7,14 @@
 - The installing steps in the user guide now show how to install pipx on each system, and what to do on Ubuntu 22.04, whose Python is too old.
 - When you make the printer flash its lights and beep, it now does it three times, a second apart.
   One short beep was easy to miss, and you couldn't always tell which printer it came from.
+- PDFs, documents and formatted emails now print at their actual size, as they do from a phone or computer.
+  Before, every page was shrunk slightly to fit inside the printer's margins, so the margins came out larger than the document's own.
+  A page is still shrunk when something on it would otherwise be cut off at the edge of the paper.
+
+### Bug fixes
+
+- When the printer doesn't finish a job, such as when it's cancelled on the printer, the program's messages now say so.
+  Before, they said "Printed 0 items".
 
 ## 0.1.0
 

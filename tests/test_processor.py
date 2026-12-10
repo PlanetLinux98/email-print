@@ -183,6 +183,14 @@ def test_printer_waiting_on_paper(env):
 	assert "- the message (1 page): waiting for the printer: it has no paper" in text
 
 
+def test_a_job_canceled_at_the_printer_says_so(env):
+	env.printer.print_pages = lambda *a, **k: JobResult(7, "canceled")
+	out = env.proc.handle(email("Notes"))
+	assert out.folder == NOT_PRINTED
+	assert out.note == "Not printed: the printer didn't print the email from sam@example.com (the message: canceled)"
+	assert "- the message: the printer didn't print it (canceled)" in body(to(env.sent, "sam@example.com")[0])
+
+
 def test_nothing_to_print(env):
 	out = env.proc.handle(email("", ""))
 	assert out.folder == NOT_PRINTED and not env.printer.jobs

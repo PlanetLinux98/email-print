@@ -111,6 +111,8 @@ Send an email to the printer's Gmail address.
 - Attachments print.
   The message itself prints only when there are no attachments.
   To print it as well, add `#body` to the subject.
+- Documents print at their actual size, as they do from a phone or computer.
+  A page is shrunk only when something on it would otherwise be cut off at the edge of the paper.
 - Photos print one to a sheet, inside the paper's usual margins.
   A photo placed inside the message, as iPhones do, prints as an attachment.
 - Forwarded emails print in full.

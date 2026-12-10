@@ -72,6 +72,9 @@ Emails already in the inbox when email-print first starts are left alone.
 - A short header (from, date and subject) starts the printed message.
 - Forwarded emails print in full.
   Quoted replies are included unless `#latest` is used.
+- PDF pages (and documents turned into PDFs) print at actual size, centred on the paper, as phones and computers print them, so a document's own margins stay as they were made.
+  A page is shrunk to fit inside the paper's usual margins only when something on it lies in the edge the printer can't reach, or when it's much bigger than the paper.
+  (They used to shrink every time, which added about 5 mm to every margin: noticed 2026-12-10, comparing a print from an iPhone.)
 - Photos print one to a sheet, sized to fit inside the paper's usual margins.
   With `#photo`, they print as large as the printer allows: to the edges of the paper on printers that can print borderless, with the photo trimmed slightly to the paper's shape, or otherwise inside the smallest margins the printer lists for that paper.
 - A photo placed inside the message, as iPhones do, is treated as an attachment and gets its own sheet.

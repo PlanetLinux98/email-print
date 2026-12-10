@@ -250,8 +250,10 @@ class Processor:
 					+ f"\n\nAnyone can print by emailing {self.cfg.mail.address}."
 					"\nTo change who can print, run: email-print senders",
 				)
-			folder = PRINTED if sent else NOT_PRINTED
-			return Outcome(folder, f"Printed {_plural(len(sent), 'item')} ({_plural(pages, 'page')}) from {who}")
+			if not sent:
+				why = "; ".join(f"{item.name}: {r.message or r.state}" for item, r in results)
+				return Outcome(NOT_PRINTED, f"Not printed: the printer didn't print the email from {who} ({why})")
+			return Outcome(PRINTED, f"Printed {_plural(len(sent), 'item')} ({_plural(pages, 'page')}) from {who}")
 		finally:
 			plan.close()
 

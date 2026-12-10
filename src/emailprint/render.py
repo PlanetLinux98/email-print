@@ -145,15 +145,34 @@ class PdfDocument:
 		self.pdf.close()
 
 	def render(self, index: int, media: Media, dpi: int, channels: int) -> np.ndarray:
+		"""A page as it prints: at actual size, centred on the paper, as phones and computers print it,
+		so the document's own margins stay as they were made. It's shrunk to fit the printable area
+		only when something on it would otherwise fall in the edge the printer can't reach."""
 		page = self.pdf[index]
-		pw, ph = page.get_size()
-		left, top, right, bottom = media.printable_px(dpi)
-		box_w, box_h = right - left, bottom - top
-		# Turn landscape pages sideways so they fill portrait paper.
-		rotation = 90 if (pw > ph) != (box_w > box_h) else 0
-		ew, eh = (ph, pw) if rotation else (pw, ph)
-		# Shrink to fit the printable area, but never enlarge beyond actual size.
-		scale = min(box_w / ew, box_h / eh, dpi / 72)
+		try:
+			pw, ph = page.get_size()
+			w, h = media.size_px(dpi)
+			left, top, right, bottom = media.printable_px(dpi)
+			box_w, box_h = right - left, bottom - top
+			# Turn landscape pages sideways so they fill portrait paper.
+			rotation = 90 if (pw > ph) != (box_w > box_h) else 0
+			ew, eh = (ph, pw) if rotation else (pw, ph)
+			actual = dpi / 72
+			# Pages much bigger than the paper have to shrink anyway, so they aren't drawn twice.
+			if ew * eh * actual * actual <= ACTUAL_SIZE_AREA * w * h:
+				arr = _to_channels(self._draw(page, actual, rotation, channels), channels)
+				ox, oy = (w - arr.shape[1]) // 2, (h - arr.shape[0]) // 2  # its place on the paper
+				if not _ink_outside(arr, left - ox, top - oy, right - ox, bottom - oy):
+					return _centre_on_paper(arr, w, h, channels)
+			# Shrink to fit the printable area, but never enlarge beyond actual size.
+			scale = min(box_w / ew, box_h / eh, actual)
+			arr = self._draw(page, scale, rotation, channels)
+		finally:
+			page.close()
+		return place(_to_channels(arr, channels), media, dpi, channels)
+
+	@staticmethod
+	def _draw(page: pdfium.PdfPage, scale: float, rotation: int, channels: int) -> np.ndarray:
 		bitmap = page.render(
 			scale=scale,
 			rotation=rotation,
@@ -164,9 +183,35 @@ class PdfDocument:
 			may_draw_forms=True,
 			optimize_mode="print",
 		)
-		arr = bitmap.to_numpy()
-		page.close()
-		return place(_to_channels(arr, channels), media, dpi, channels)
+		return bitmap.to_numpy()
+
+
+# A page up to this much bigger than the paper (in area) is tried at actual size, so an A4
+# document with ordinary margins prints at actual size on Letter paper, and the other way round.
+ACTUAL_SIZE_AREA = 1.25
+# Lighter than this counts as blank paper, so faint specks in a scan's margins don't count.
+INK = 248
+
+
+def _ink_outside(arr: np.ndarray, left: int, top: int, right: int, bottom: int) -> bool:
+	"""Whether anything is drawn outside the given area of an image (which may reach past it)."""
+	h, w = arr.shape[:2]
+	left, top = min(max(left, 0), w), min(max(top, 0), h)
+	right, bottom = max(min(right, w), left), max(min(bottom, h), top)
+	strips = (arr[:top], arr[bottom:], arr[top:bottom, :left], arr[top:bottom, right:])
+	return any(s.size and s.min() < INK for s in strips)
+
+
+def _centre_on_paper(content: np.ndarray, w: int, h: int, channels: int) -> np.ndarray:
+	"""Centre an image on a blank sheet of w × h pixels, cutting off any of it past the edges."""
+	page = np.full((h, w, channels), 255, dtype=np.uint8)
+	ch, cw = content.shape[:2]
+	x, y = (w - cw) // 2, (h - ch) // 2
+	sx, sy = max(0, -x), max(0, -y)  # where the part on the paper starts in the image
+	px, py = max(0, x), max(0, y)
+	cw, ch = min(cw - sx, w - px), min(ch - sy, h - py)
+	page[py : py + ch, px : px + cw] = content[sy : sy + ch, sx : sx + cw].reshape(ch, cw, channels)
+	return page
 
 
 # --- Photos ----------------------------------------------------------------
