@@ -1,0 +1,57 @@
+name: Bug report
+description: Something didn't print, or didn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem.
+        Leave out email addresses, passwords and anything else private.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: email
+    attributes:
+      label: What was in the email?
+      description: If it's about printing an email, say what kind of file was attached (PDF, photo, Word document) and any words you used in the subject, such as `#bw` or `#copies2`.
+  - type: input
+    id: version
+    attributes:
+      label: Which version of email-print?
+      description: To find out, run `email-print --version`.
+      placeholder: email-print 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Which system?
+      placeholder: Ubuntu 24.04, Raspberry Pi OS 12, Fedora 41
+    validations:
+      required: true
+  - type: input
+    id: printer
+    attributes:
+      label: Which printer?
+      description: Its make and model, as setup showed it.
+      placeholder: Canon GX2000 series
+  - type: dropdown
+    id: installed
+    attributes:
+      label: How did you install email-print?
+      options:
+        - pipx
+        - pip
+        - From the source code
+        - Another way
+  - type: textarea
+    id: messages
+    attributes:
+      label: The program's messages
+      description: Run `email-print service` and paste its latest messages here. Remove any email addresses first.
+      render: text

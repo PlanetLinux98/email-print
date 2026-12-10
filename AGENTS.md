@@ -21,13 +21,19 @@ CHANGELOG.md is what's new in each version.
   (tabs, 120 columns).
 - Keep real email addresses out of committed files and tests: use example.com.
 - User-facing docs (README, CHANGELOG, the instructions email, the program's
-  messages) are written clear and to the point, as user-friendly utilities are,
-  or like NVDA's user guide and What's New (the owner asked, 2026-12-08): "you",
-  short sentences, steps numbered, commands in tables, "Note:" for notes. In
-  Markdown, one sentence per line. README and CHANGELOG use full GitHub links,
-  since PyPI shows them and can't follow relative ones.
+  messages) are written clear and to the point, as user-friendly utilities are
+  (the owner asked, 2026-12-08): "you", short sentences, steps numbered, commands
+  in tables, "Note:" for notes. In Markdown, one sentence per line. README and
+  CHANGELOG use full GitHub links, since PyPI shows them and can't follow
+  relative ones.
 - Add each change users will notice to CHANGELOG.md, under the next version
-  (New features, Changes, Bug fixes); a release's notes are its entries.
+  (New features, Changes, Bug fixes); a release's notes are its entries. An entry
+  from an issue or pull request ends with a full link to it, and thanks anyone
+  outside the project who reported or fixed it by GitHub name:
+  `([#12](https://github.com/PlanetLinux98/email-print/issues/12), thanks to @someone)`.
+  In release notes, @someone links to them. Releases are the owner's to make.
+- `.github` has the issue forms (bug report, suggestion) and the pull request
+  checklist; SECURITY.md asks for security problems to be reported privately.
 - The Gmail app password and the settings page's key are kept beside the settings
   (`~/.config/email-print/app-password` and `settings-key`). Never read, print or
   copy them: setup and `email-print settings` use them.
