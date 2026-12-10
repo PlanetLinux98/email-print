@@ -84,7 +84,7 @@ class Plan:
 
 	def settings(self) -> str:
 		opts = self.printer.effective(self.opts)
-		if self.items and all(i.is_photo for i in self.items):
+		if self.items and all(i.one_sided for i in self.items):
 			opts = replace(opts, sides=SINGLE)
 		text = opts.describe()
 		if any(i.borderless for i in self.items):

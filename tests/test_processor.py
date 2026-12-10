@@ -127,7 +127,8 @@ def test_text_email_prints_with_a_short_header(env):
 	(reply,) = to(env.sent, "sam@example.com")
 	assert reply["Subject"] == "Re: Shopping list #bw"
 	assert reply["In-Reply-To"] and reply["Auto-Submitted"] == "auto-replied"
-	assert "Printed on Test Printer (greyscale, double-sided, normal quality):" in body(reply)
+	# One page needs only one side.
+	assert "Printed on Test Printer (greyscale, one-sided, normal quality):" in body(reply)
 	assert "- the message (1 page)" in body(reply)
 	# Anyone can print, so the owner gets a copy.
 	(copy,) = to(env.sent, OWNER)
@@ -137,6 +138,7 @@ def test_text_email_prints_with_a_short_header(env):
 def test_attachments_print_without_the_message_unless_body(env):
 	env.proc.handle(email("Report", "See attached", attachments=[("report.pdf", pdf(3))]))
 	assert [j.name for j in env.printer.jobs] == ["Report - report.pdf"]
+	assert "(colour, double-sided, normal quality)" in body(to(env.sent, "sam@example.com")[0])
 	env.printer.jobs.clear()
 	env.proc.handle(email("Report #body #pages1-2", "See attached", attachments=[("report.pdf", pdf(3))]))
 	assert [(j.name, j.pages) for j in env.printer.jobs] == [

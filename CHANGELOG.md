@@ -13,6 +13,8 @@
 
 ### Bug fixes
 
+- Several copies of a one-page document now print one-sided.
+  Before, each sheet went back through the printer to print a blank back.
 - When the printer doesn't finish a job, such as when it's cancelled on the printer, the program's messages now say so.
   Before, they said "Printed 0 items".
 

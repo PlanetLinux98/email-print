@@ -214,6 +214,19 @@ def test_copies_start_on_a_fresh_sheet(virtual, tmp_path):
 	assert (result.pages, result.sheets) == (7, 4)
 
 
+def test_copies_of_one_page_print_one_sided(virtual, tmp_path):
+	# Double-sided, each copy would go back through the printer for a blank back.
+	printer, spool = virtual
+	pdf = tmp_path / "doc.pdf"
+	make_pdf(pdf, 1)
+	result, _ = print_file(printer, tmp_path, pdf, "#double #copies2")
+	assert result.ok, result
+	pages = pwg.decode(spooled(spool, result.job_id).read_bytes())
+	assert [bars(img) for _, img in pages] == [1, 1]
+	assert all(info["duplex"] == 0 for info, _ in pages)
+	assert (result.pages, result.sheets) == (2, 2)
+
+
 def test_photo_quality_and_paper_type_reach_the_raster(virtual, tmp_path):
 	printer, spool = virtual
 	pdf = tmp_path / "doc.pdf"

@@ -27,6 +27,12 @@ class PrintItem:
 	def is_photo(self) -> bool:
 		return self.jpeg is not None
 
+	@property
+	def one_sided(self) -> bool:
+		"""Photos, and single pages: printed double-sided, each copy would go back through
+		the printer for a blank back."""
+		return self.is_photo or len(self.indexes) == 1
+
 	def close(self) -> None:
 		if self.source is not None and hasattr(self.source, "close"):
 			self.source.close()
@@ -127,8 +133,8 @@ def as_jpeg(printer: Printer, item: PrintItem) -> bool:
 
 
 def page_options(item: PrintItem, opts: PrintOptions) -> PrintOptions:
-	"""The options for printing an item as pages: a photo is printed one-sided."""
-	return replace(opts, sides=SINGLE) if item.is_photo else opts
+	"""The options for printing an item as pages: photos and single pages are printed one-sided."""
+	return replace(opts, sides=SINGLE) if item.one_sided else opts
 
 
 def print_item(
