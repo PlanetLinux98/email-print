@@ -115,6 +115,22 @@ Windows and macOS. Agreed with the owner (2026-12-03), roughly in this order:
    weighed: .deb and .rpm packages (no PATH step, but a package repository for
    each family to host); Flatpak and Snap fit poorly, since their sandboxes get
    in the way of the service, finding printers and the web engine.
+6. To consider later (the owner's idea, 2026-12-10): running on a NAS, which is
+   always on. Nearly every NAS runs Docker (Synology Container Manager, QNAP
+   Container Station, Unraid, TrueNAS SCALE, OpenMediaVault), so a Docker image
+   rather than a package for each NAS's app store: built for x86 and 64-bit ARM
+   on each release and published to GitHub's container registry, with a compose
+   file in the README. The container uses the NAS's own network, so printer
+   discovery's multicast works; settings and records go in a mounted folder
+   (`EMAIL_PRINT_CONFIG`, `EMAIL_PRINT_STATE`); Docker restarts it, so the
+   service step needs to know it's in a container. Two decisions for the owner
+   first: the settings page on the home network, since a NAS has no screen (it's
+   127.0.0.1 only now, by design; it would need its key, and probably HTTPS), and
+   the web engine's sandbox, since Docker's default security profile blocks the
+   user namespaces it needs (a seccomp profile, or no sandbox inside the
+   container, which revisits docs/design.md). LibreOffice would add several
+   hundred MB to the image. Until then, setup works in the container's terminal
+   (`docker exec -it email-print email-print setup`).
 
 Decided for the guided setup (2026-12-03): it's setup only, not an installer for
 the program itself (a one-line installer can wait for Windows and macOS). It
