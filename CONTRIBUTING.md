@@ -44,7 +44,7 @@ The code uses tabs and 120 columns.
 Use example.com addresses in tests, never real ones.
 
 User-facing text, such as the README, the changelog and the program's messages, should be clear and to the point.
-Write to the reader as "you", in short sentences, as in [NVDA's user guide](https://download.nvaccess.org/documentation/userGuide.html).
+Write to the reader as "you", in short sentences.
 In the README and changelog, put each sentence on its own line, and use full GitHub links, since PyPI shows the README and can't follow links within the repository.
 
 ## Changes
