@@ -1,6 +1,6 @@
 [project]
 name = "email-print"
-version = "0.1.0"
+version = "0.1.1"
 description = "Email-to-print for printers that don't have it: watches a Gmail mailbox and prints what arrives."
 readme = "README.md"
 license = "MIT"

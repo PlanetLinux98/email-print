@@ -1,6 +1,11 @@
 # What's new in email-print
 
-## Next version
+## 0.1.1
+
+Documents now print at their actual size, and a few bugs are fixed.
+
+To upgrade, run `pipx upgrade email-print`.
+If email-print runs in the background, then run `email-print service install`, so the service runs the new version.
 
 ### Changes
 
